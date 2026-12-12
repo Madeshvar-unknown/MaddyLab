@@ -1,7 +1,10 @@
-# Daily check of the services Bowerbird talks to: the default model, YouTube's
+# Daily check of the services MaddyLab talks to: the default model, YouTube's
 # caption clients and playlists, web page extraction, DuckDuckGo, and the
 # downloads of the search and OCR models, plus the end-to-end tests, which ask
 # the model real questions. Needs the DEEPSEEK_API_KEY secret.
+#
+# Every test that leaves this machine is gated by MADDYLAB_LIVE=1, so the
+# regular CI run stays offline. The list is in docs/LIVE_TESTS.md.
 name: Live
 
 on:
@@ -14,7 +17,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  BOWERBIRD_PDFIUM_DIR: ${{ github.workspace }}/vendor/pdfium/lib
+  MADDYLAB_PDFIUM_DIR: ${{ github.workspace }}/vendor/pdfium/lib
   # whisper.cpp otherwise compiles for the CPU of the machine that builds it,
   # and a cached or published build can crash on a different one.
   GGML_NATIVE: "OFF"
@@ -31,27 +34,27 @@ jobs:
       - run: scripts/fetch-pdfium.sh
       # --nocapture lets the warning of a skipped check reach the run's page:
       # YouTube and DuckDuckGo turn away many of GitHub's addresses.
-      - run: cargo test -p bowerbird-core --test live --locked -- --nocapture
+      - run: cargo test -p maddylab-core --test live --locked -- --nocapture
         env:
-          BOWERBIRD_LIVE: "1"
+          MADDYLAB_LIVE: "1"
       - name: Model downloads, OCR and search by meaning
-        run: cargo test -p bowerbird-core --lib --locked -- "ocr::" "embed::" "retrieve::"
+        run: cargo test -p maddylab-core --lib --locked --features local-models -- "ocr::" "embed::" "retrieve::"
         env:
-          BOWERBIRD_LIVE: "1"
+          MADDYLAB_LIVE: "1"
       # Each way of reading YouTube and DuckDuckGo by itself. A feature that
       # has a second way keeps working when the first one breaks, and only
       # these say that it broke.
       - name: Each reader of YouTube and DuckDuckGo
-        run: cargo test -p bowerbird-core --lib --locked -- --nocapture "youtube::" "search::"
+        run: cargo test -p maddylab-core --lib --locked -- --nocapture "youtube::" "search::"
         env:
-          BOWERBIRD_LIVE: "1"
+          MADDYLAB_LIVE: "1"
 
   e2e:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y cmake clang
+        run: sudo apt-get update && sudo apt-get install -y cmake clang libdbus-1-dev pkg-config
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -64,7 +67,7 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm --prefix ui ci && npm --prefix ui run build
       - run: scripts/fetch-pdfium.sh
-      - run: cargo build -p bowerbird-server --locked
+      - run: cargo build -p maddylab-server --locked
       - run: ui/node_modules/.bin/playwright install --with-deps chromium
       - run: npm --prefix ui run test:e2e
       - if: failure()

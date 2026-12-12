@@ -1,13 +1,15 @@
-//! Bowerbird as an app on desktops and phones: the server the web version
+//! MaddyLab as an app on desktops and phones: the server the web version
 //! runs, started inside the app on a loopback port with a fresh token, shown
 //! in a native window.
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-
-use bowerbird_core::settings::{self, Settings};
 #[cfg(desktop)]
-use bowerbird_core::{notebook, pdf};
+use std::sync::Arc;
+
+use maddylab_core::settings::{self, Settings};
+#[cfg(desktop)]
+use maddylab_core::{notebook, pdf};
 #[cfg(desktop)]
 use tauri::webview::DownloadEvent;
 use tauri::webview::NewWindowResponse;
@@ -34,19 +36,44 @@ pub fn run() {
             let (library, settings_path) = {
                 let data = app.path().app_data_dir()?;
                 settings::use_models_dir(data.join("models"));
-                (data.join("Bowerbird"), data.join("settings.toml"))
+                (notebook::library_in(&data), data.join("settings.toml"))
             };
-            let settings = Settings::load_from(&settings_path)
+            let secrets = maddylab_core::secrets::Secrets::os();
+            let settings = Settings::load_with(&secrets, &settings_path)
                 .map_err(|e| format!("{}: {e}", settings_path.display()))?;
-            let token = bowerbird_server::new_token();
-            let router = bowerbird_server::router(bowerbird_server::Config {
+            let token = maddylab_server::new_token();
+            let notifications = maddylab_server::notify::Notifications::default();
+            // On a desktop, work that finishes while the reader is elsewhere
+            // asks the app's button for attention. A phone keeps the in-app
+            // notice only; there is no push service to wake it.
+            #[cfg(desktop)]
+            {
+                let app = app.handle().clone();
+                notifications.set_sink(Arc::new(move |_| {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window
+                            .request_user_attention(Some(tauri::UserAttentionType::Informational));
+                    }
+                }));
+            }
+            // Tauri owns the runtime here, so start the loop on it rather than
+            // through `tokio::spawn`.
+            tauri::async_runtime::spawn(maddylab_server::digest::run_loop(
+                library.clone(),
+                settings_path.clone(),
+                secrets.clone(),
+                notifications.clone(),
+            ));
+            let router = maddylab_server::router(maddylab_server::Config {
                 library,
                 token: token.clone(),
-                ui_dir: ui.join(bowerbird_server::UI_SHELL).exists().then_some(ui),
+                ui_dir: ui.join(maddylab_server::UI_SHELL).exists().then_some(ui),
                 settings_path,
                 settings,
+                secrets,
                 // Only this app's window holds the token.
                 private_links: true,
+                notifications,
             });
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))
                 .or_else(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
@@ -59,7 +86,7 @@ pub fn run() {
                     Err(e) => Err(e),
                 };
                 if let Err(e) = served {
-                    eprintln!("Bowerbird's server stopped: {e}");
+                    eprintln!("MaddyLab's server stopped: {e}");
                 }
             });
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(home))
@@ -81,7 +108,7 @@ pub fn run() {
             let window = {
                 let downloads = app.path().download_dir().ok();
                 window
-                    .title("Bowerbird")
+                    .title("MaddyLab")
                     .inner_size(1280.0, 860.0)
                     .min_inner_size(360.0, 560.0)
                     // The page takes dropped files itself, as it does in a browser.
@@ -100,7 +127,7 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("Bowerbird couldn't start");
+        .expect("MaddyLab couldn't start");
 }
 
 /// Writes the UI the app carries into `dir`, replacing what an earlier
@@ -152,7 +179,7 @@ fn opens_outside(url: &Url) -> bool {
 }
 
 /// Links to other sites open in the system browser; the window shows only
-/// Bowerbird.
+/// MaddyLab.
 fn open_in_browser(url: &Url) {
     #[cfg(target_os = "windows")]
     let openers: &[&[&str]] = &[&["rundll32", "url.dll,FileProtocolHandler"]];
@@ -201,7 +228,7 @@ mod tests {
 
     #[test]
     fn downloads_never_replace_a_file() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-downloads-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-downloads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let name = Path::new("The war.pptx");

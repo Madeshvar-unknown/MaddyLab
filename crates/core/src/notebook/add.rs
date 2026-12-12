@@ -8,7 +8,8 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use super::{
-    AUDIO_EXTENSIONS, FIND_COLORS, Notebook, Source, SourceKind, letter_for, letter_index,
+    AUDIO_EXTENSIONS, ChangeKind, FIND_COLORS, Notebook, Source, SourceKind, letter_for,
+    letter_index,
 };
 use crate::doc;
 use crate::{Error, Result, pdf, web, zipdoc};
@@ -160,19 +161,36 @@ impl Notebook {
         }
         if report.added.is_empty() && report.already.is_empty() {
             return Err(Error::Invalid(
-                "This zip archive has no files Bowerbird can read.".into(),
+                "This zip archive has no files MaddyLab can read.".into(),
             ));
         }
         Ok(report)
     }
 
     pub fn add_text(&mut self, title: &str, text: &str) -> Result<Source> {
+        self.add_markdown_as(None, title, text)
+    }
+
+    /// Adds a Google Doc's exported Markdown under the Doc's URL, so adding
+    /// the same Doc again finds the source it already has. The bytes still
+    /// name the source: edited text at the same URL is a new source, as with
+    /// any other content-addressed file.
+    pub fn add_markdown(&mut self, url: &str, title: &str, text: &str) -> Result<Source> {
+        self.add_markdown_as(Some(url.to_string()), title, text)
+    }
+
+    fn add_markdown_as(&mut self, url: Option<String>, title: &str, text: &str) -> Result<Source> {
+        if let Some(url) = &url
+            && let Some(existing) = self.source_with_url(url)
+        {
+            return Ok(existing.clone());
+        }
         self.add_bytes(
             text.as_bytes(),
             "md",
             SourceKind::Markdown,
             title.to_string(),
-            None,
+            url,
         )
     }
 
@@ -264,6 +282,7 @@ impl Notebook {
         };
         self.sources.push(source.clone());
         self.save()?;
+        self.record_change(ChangeKind::Source, &source.id, false)?;
         Ok(source)
     }
 }
@@ -282,10 +301,21 @@ pub fn check_file(file_name: &str, bytes: &[u8]) -> Result<SourceKind> {
         "txt" => SourceKind::Text,
         "docx" => SourceKind::Docx,
         "epub" => SourceKind::Epub,
-        ext if AUDIO_EXTENSIONS.contains(&ext) => SourceKind::Audio,
-        _ => {
+        ext if AUDIO_EXTENSIONS.contains(&ext) => {
+            #[cfg(not(feature = "local-models"))]
             return Err(Error::Invalid(format!(
-                "Can't add {file_name}: Bowerbird reads PDF, Word (.docx), EPUB, Markdown, text, audio/video recordings (MP3, M4A, WAV, Ogg, Opus, FLAC, WebM, MP4, MOV, MKV), and .zip archives."
+                "Can't add {file_name}. Audio and video transcription is disabled in this build, so MaddyLab can't read recordings."
+            )));
+            #[cfg(feature = "local-models")]
+            SourceKind::Audio
+        }
+        _ => {
+            #[cfg(feature = "local-models")]
+            const SUPPORTED: &str = "PDF, Word (.docx), EPUB, Markdown, text, audio/video recordings (MP3, M4A, WAV, Ogg, Opus, FLAC, WebM, MP4, MOV, MKV), and .zip archives";
+            #[cfg(not(feature = "local-models"))]
+            const SUPPORTED: &str = "PDF, Word (.docx), EPUB, Markdown, text, and .zip archives";
+            return Err(Error::Invalid(format!(
+                "Can't add {file_name}: MaddyLab reads {SUPPORTED}."
             )));
         }
     };
@@ -357,7 +387,7 @@ mod tests {
         zip.write_all(document.as_bytes()).unwrap();
         let bytes = zip.finish().unwrap().into_inner();
 
-        let dir = std::env::temp_dir().join(format!("bowerbird-docx-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-docx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "History").unwrap();
         let source = nb.add_named("war.DOCX", &bytes).unwrap();
@@ -394,7 +424,7 @@ mod tests {
             (".hidden.txt", b"hidden"),
             ("unsupported.rtf", br"{\rtf1 ignored}"),
         ]);
-        let dir = std::env::temp_dir().join(format!("bowerbird-zip-import-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-zip-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "History").unwrap();
         let report = nb.add_zip(&archive).unwrap();
@@ -422,10 +452,48 @@ mod tests {
             .unwrap();
         assert_eq!(titled.title, "The Siege");
         // Video containers are accepted as audio sources for local transcription.
-        assert_eq!(
-            check_file("lecture.mp4", b"ftyp").unwrap(),
-            SourceKind::Audio
-        );
-        assert_eq!(check_file("talk.mkv", b"ebml").unwrap(), SourceKind::Audio);
+        #[cfg(feature = "local-models")]
+        {
+            assert_eq!(
+                check_file("lecture.mp4", b"ftyp").unwrap(),
+                SourceKind::Audio
+            );
+            assert_eq!(check_file("talk.mkv", b"ebml").unwrap(), SourceKind::Audio);
+        }
+        // Without transcription, a recording is refused with a clear reason.
+        #[cfg(not(feature = "local-models"))]
+        {
+            let err = check_file("lecture.mp3", b"ID3").unwrap_err();
+            assert!(
+                err.to_string().contains("transcription is disabled"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_doc_is_found_by_its_url_and_added_once() {
+        let dir = std::env::temp_dir().join(format!("maddylab-gdoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
+        let url = "https://docs.google.com/document/d/abc123/edit?usp=sharing";
+        let first = nb
+            .add_markdown(url, "Birds of Europe", "# Birds\n\nDucks and geese.")
+            .unwrap();
+        assert_eq!(first.kind, SourceKind::Markdown);
+        assert_eq!(first.url.as_deref(), Some(url));
+        assert!(first.file.ends_with(".md"));
+        let again = nb
+            .add_markdown(url, "Birds of Europe", "# Birds\n\nDucks and geese.")
+            .unwrap();
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.letter, first.letter);
+        assert_eq!(nb.sources.len(), 1, "the URL finds the source it added");
+
+        // Pasted text has no URL and is its own source, not the Doc's.
+        let pasted = nb.add_text("Notes", "# Swans").unwrap();
+        assert_eq!(pasted.url, None);
+        assert_ne!(pasted.id, first.id);
+        assert_eq!(nb.sources.len(), 2);
     }
 }

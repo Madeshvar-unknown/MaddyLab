@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/server", "crates/desktop", "crates/speech"]
+members = ["crates/core", "crates/cli", "crates/server", "crates/desktop"]
+# Only the optional local-models server build uses speech; keeping it out of the
+# workspace stops a cloud `cargo build --workspace` from compiling Whisper/Kokoro.
+exclude = ["crates/speech"]
 
 [workspace.package]
 edition = "2024"

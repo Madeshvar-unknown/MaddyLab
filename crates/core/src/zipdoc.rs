@@ -55,13 +55,21 @@ pub fn read_image(package: &[u8], path: &str) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= IMAGE_BYTES_MAX).then_some(bytes)
 }
 
-/// The format of a PNG, JPEG, GIF or WebP picture, as a file extension, and
-/// its size in pixels, read from its header. Other formats give `None`.
+/// The format of a PNG, JPEG, GIF, WebP or AVIF picture, as a file extension,
+/// and its size in pixels, read from its header. Other formats give `None`.
 pub fn picture_kind(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     let at = |i: usize, n: usize| bytes.get(i..i + n);
     let be16 = |i| at(i, 2).map(|b| u32::from(u16::from_be_bytes([b[0], b[1]])));
     let le16 = |i| at(i, 2).map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])));
     let le24 = |i| at(i, 3).map(|b| u32::from_le_bytes([b[0], b[1], b[2], 0]));
+    // AVIF is an ISO base media file; its `ispe` box holds the size.
+    if at(4, 4)? == b"ftyp".as_slice()
+        && (at(8, 4)? == b"avif".as_slice() || at(8, 4)? == b"avis".as_slice())
+    {
+        let ispe = bytes.windows(4).position(|w| w == b"ispe")?;
+        let be32 = |i| at(i, 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+        return Some(("avif", be32(ispe + 8)?, be32(ispe + 12)?));
+    }
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let be32 = |i| at(i, 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
         return Some(("png", be32(16)?, be32(20)?));
@@ -121,7 +129,7 @@ impl<'a> Package<'a> {
         file.take(self.budget + 1).read_to_end(&mut raw)?;
         if raw.len() as u64 > self.budget {
             return Err(Error::Invalid(format!(
-                "The document unpacks to more than {} MB of text; Bowerbird reads smaller files.",
+                "The document unpacks to more than {} MB of text; MaddyLab reads smaller files.",
                 INFLATE_MAX >> 20
             )));
         }
@@ -352,6 +360,11 @@ pub(crate) mod tests {
         let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0".to_vec();
         webp.extend([0x8f, 0x01, 0, 0x2b, 0x01, 0]);
         assert_eq!(picture_kind(&webp), Some(("webp", 400, 300)));
+        let mut avif = b"\0\0\0\x18ftypavif\0\0\0\0".to_vec();
+        avif.extend(b"\0\0\0\x14ispe\0\0\0\0");
+        avif.extend(400u32.to_be_bytes());
+        avif.extend(300u32.to_be_bytes());
+        assert_eq!(picture_kind(&avif), Some(("avif", 400, 300)));
         assert_eq!(picture_kind(b"<svg/>"), None);
     }
 

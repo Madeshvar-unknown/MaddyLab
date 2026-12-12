@@ -1,12 +1,12 @@
 [package]
-name = "bowerbird-speech"
+name = "maddylab-speech"
 version = "0.2.1"
-edition.workspace = true
-license.workspace = true
-rust-version.workspace = true
+edition = "2024"
+license = "MIT"
+rust-version = "1.95"
 
 [dependencies]
-bowerbird-core = { version = "0.2.1", path = "../core" }
+maddylab-core = { version = "0.2.1", path = "../core" }
 loqui-g2p = "0.4"
 loqui-kokoro = "0.4"
 loqui-whisper = "0.4"

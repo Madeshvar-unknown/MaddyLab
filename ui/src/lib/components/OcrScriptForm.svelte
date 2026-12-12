@@ -69,42 +69,65 @@
 	}
 	.inline {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 		align-items: center;
 	}
 	.primary {
-		padding: calc(0.45rem - var(--cap-lift)) 1rem calc(0.45rem + var(--cap-lift));
+		min-height: var(--control-h);
+		padding: 0 1rem;
 		border: 1px solid var(--rubric);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		background: var(--rubric);
 		color: var(--on-accent);
 		font-weight: 600;
 		cursor: pointer;
+		box-shadow: var(--shadow-1);
+		transition:
+			background-color var(--dur) var(--ease),
+			border-color var(--dur) var(--ease),
+			transform 90ms var(--ease);
+	}
+	.primary:hover:not(:disabled) {
+		border-color: color-mix(in srgb, var(--rubric) 88%, var(--ink));
+		background: color-mix(in srgb, var(--rubric) 88%, var(--ink));
+	}
+	.primary:active:not(:disabled) {
+		transform: translateY(1px);
 	}
 	.primary:disabled {
 		border-color: var(--line);
 		background: transparent;
 		color: var(--ink-2);
+		box-shadow: none;
 		cursor: default;
 	}
 	.hint {
-		margin: 0.5rem 0 0;
+		margin: 0.6rem 0 0;
 		font-size: var(--t-xs);
 		font-style: italic;
 		color: var(--ink-2);
 	}
 	.problem {
-		margin: 0.5rem 0 0;
+		margin: 0.6rem 0 0;
 		color: var(--danger);
 	}
 	select {
 		flex: 1;
-		min-width: 0;
-		padding: 0.5rem 0.65rem;
-		border: 0;
-		border-radius: 4px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		min-width: 12rem;
+		height: var(--control-h);
+		padding: 0 0.75rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
 		color: var(--ink);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
+	}
+	select:focus {
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 </style>

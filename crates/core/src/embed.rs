@@ -186,11 +186,11 @@ mod tests {
         }
     }
 
-    /// Downloads the model (about 200 MB), so it runs only with BOWERBIRD_LIVE=1.
+    /// Downloads the model (about 200 MB), so it runs only with MADDYLAB_LIVE=1.
     #[tokio::test]
     async fn the_search_model_downloads_and_ranks_by_meaning() {
-        if std::env::var("BOWERBIRD_LIVE").as_deref() != Ok("1") {
-            eprintln!("skipped: set BOWERBIRD_LIVE=1 to download the search model");
+        if !crate::live_tests() {
+            eprintln!("skipped: set MADDYLAB_LIVE=1 to download the search model");
             return;
         }
         download_for_tests().await;

@@ -71,7 +71,7 @@
 			bind:value={goal}
 		/>
 		{#if goal === 'default'}
-			<p class="hint">Direct answers to the question asked.</p>
+			<p class="hint">Structured exam-ready notes with bold headings, subheadings, and simple English.</p>
 		{:else if goal === 'tutor'}
 			<p class="hint">
 				Explains step by step, defines terms as they come up, and ends with a question that checks your understanding.
@@ -153,13 +153,21 @@
 		gap: 1.25rem;
 	}
 	select {
-		padding: 0.45rem 0.65rem;
-		border: 0;
-		border-radius: 4px;
-		background: var(--page);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		height: var(--control-h);
+		padding: 0 0.65rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
 		color: var(--ink);
 		font-size: var(--t-s);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
+	}
+	select:focus {
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 	.profile-pills {
 		display: flex;

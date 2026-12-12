@@ -25,7 +25,7 @@ body:
         - Desktop app on macOS
         - Desktop app on Windows
         - Android app
-        - Web app from bowerbird-server
+        - Web app from maddylab-server
         - Command line
     validations:
       required: true
@@ -39,5 +39,5 @@ body:
     id: logs
     attributes:
       label: Error messages
-      description: Anything Bowerbird showed or printed. Leave out API keys.
+      description: Anything MaddyLab showed or printed. Leave out API keys.
       render: text

@@ -2,21 +2,22 @@
 
 use std::convert::Infallible;
 use std::sync::PoisonError;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use bowerbird_core::ask::{self, Answer, Citation, Exchange, Timings};
-use bowerbird_core::cite::{self, Piece};
-use bowerbird_core::export;
-use bowerbird_core::index::Index;
-use bowerbird_core::notebook::Notebook;
-use bowerbird_core::retrieve::{self, Context};
-use bowerbird_core::settings::Thinking;
 use futures::Stream;
+use maddylab_core::ask::{self, Answer, Citation, Exchange, Timings};
+use maddylab_core::cite::{self, Piece};
+use maddylab_core::email;
+use maddylab_core::export;
+use maddylab_core::index::Index;
+use maddylab_core::notebook::Notebook;
+use maddylab_core::retrieve::{self, Context};
+use maddylab_core::settings::Thinking;
 use serde::{Deserialize, Serialize};
 
 use crate::sources::{FigureView, cited_figures};
@@ -24,6 +25,18 @@ use crate::{ApiError, ApiResult, AppState, Body, blocking, notebook_dir, open_no
 
 /// Earlier turns sent with a question, so follow-ups make sense.
 const HISTORY_TURNS: usize = 3;
+/// Appended when a conversation is too long for one email.
+const CHAT_TOO_LONG: &str =
+    "\n\nThis conversation is too long to email in full. Export it from MaddyLab to read the rest.";
+/// A quick ask carries a question and a few overrides; anything larger is a
+/// mistake or an attack, not a question.
+pub(crate) const QUICK_ASK_BODY_LIMIT: usize = 64 * 1024;
+/// The whole answer, not just the first token, must arrive within this time.
+/// The timeout is short under test so the 504 path can be proved quickly.
+#[cfg(not(test))]
+const QUICK_ASK_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const QUICK_ASK_TIMEOUT: Duration = Duration::from_millis(300);
 
 #[derive(Deserialize)]
 pub(crate) struct Question {
@@ -46,23 +59,8 @@ pub(crate) async fn ask_question(
     Body(body): Body<Question>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     let started = Instant::now();
-    if body.question.trim().is_empty() {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "Type a question first.".into(),
-        ));
-    }
-    {
-        let (library, slug, chat) = (state.library.clone(), slug.clone(), body.chat.clone());
-        blocking(move || {
-            let nb = Notebook::open(&notebook_dir(&library, &slug)?)?;
-            if let Some(chat) = &chat {
-                nb.item_path("chats", chat, "jsonl")?;
-            }
-            usable_sources(&nb)
-        })
-        .await?;
-    }
+    check_question(&body.question)?;
+    check_notebook(&state, &slug, body.chat.as_deref()).await?;
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<SseEvent>();
     tokio::spawn(async move {
         // The channel closes when the reader leaves. Dropping `run_ask` then
@@ -82,6 +80,32 @@ pub(crate) async fn ask_question(
             |mut rx| async move { rx.recv().await.map(|e| (Ok(e), rx)) },
         );
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+}
+
+/// Whether a question has anything to answer. Shared by the streaming and
+/// one-shot paths so both refuse the same requests.
+fn check_question(question: &str) -> ApiResult<()> {
+    if question.trim().is_empty() {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Type a question first.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a question the notebook cannot answer: no such chat, or every
+/// source switched off. Runs before any model call.
+async fn check_notebook(state: &AppState, slug: &str, chat: Option<&str>) -> ApiResult<()> {
+    let (state, slug, chat) = (state.clone(), slug.to_string(), chat.map(str::to_string));
+    blocking(move || {
+        let nb = Notebook::open(&notebook_dir(&state.library, &slug)?)?;
+        if let Some(chat) = &chat {
+            nb.item_path("chats", chat, "jsonl")?;
+        }
+        usable_sources(&nb)
+    })
+    .await
 }
 
 pub(crate) fn send_event(
@@ -116,17 +140,41 @@ pub(crate) fn read_chat(nb: &Notebook, id: &str) -> ApiResult<Vec<Answer>> {
             .filter_map(|l| serde_json::from_str(l).ok())
             .collect()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(bowerbird_core::Error::from(e).into()),
+        Err(e) => Err(maddylab_core::Error::from(e).into()),
     }
 }
 
-async fn run_ask(
+/// What an answer emits while it is produced. The streaming and one-shot
+/// endpoints both read these, so their answers cannot drift apart.
+pub(crate) enum AnswerEvent {
+    /// The conversation, and the passages the answer will draw on.
+    Passages {
+        chat: String,
+        count: usize,
+        sources: Vec<String>,
+    },
+    Text(String),
+    Citation(Citation),
+    Thinking(String),
+}
+
+/// One finished answer: its conversation, question and saved turn.
+pub(crate) struct Answered {
+    pub chat: String,
+    pub question: String,
+    pub turn: TurnView,
+}
+
+/// Answers a question, reporting progress as `AnswerEvent`s. This is the only
+/// answer path: streaming and one-shot callers differ only in what they do
+/// with the events.
+pub(crate) async fn answer_question(
     state: AppState,
     slug: String,
     body: Question,
     started: Instant,
-    tx: tokio::sync::mpsc::UnboundedSender<SseEvent>,
-) -> ApiResult<()> {
+    mut on: impl FnMut(AnswerEvent) + Send,
+) -> ApiResult<Answered> {
     let question = body.question.trim().to_string();
 
     let (history, chat, search, foreign, deep, style) = {
@@ -227,11 +275,11 @@ async fn run_ask(
             letters.push(&source.letter);
         }
     }
-    send_event(
-        &tx,
-        "passages",
-        &serde_json::json!({ "chat": chat, "count": ctx.passages.len(), "sources": letters }),
-    );
+    on(AnswerEvent::Passages {
+        chat: chat.clone(),
+        count: ctx.passages.len(),
+        sources: letters.iter().map(|letter| letter.to_string()).collect(),
+    });
 
     let mut answer = ask::answer(
         &client,
@@ -243,21 +291,129 @@ async fn run_ask(
         &ctx,
         &history,
         |event| match event {
-            ask::Event::Text(text) => send_event(&tx, "text", text),
-            ask::Event::Citation(c) => send_event(&tx, "cite", c),
-            ask::Event::Thinking(text) => send_event(&tx, "thinking", text),
+            ask::Event::Text(text) => on(AnswerEvent::Text(text.to_string())),
+            ask::Event::Citation(c) => on(AnswerEvent::Citation(c.clone())),
+            ask::Event::Thinking(text) => on(AnswerEvent::Thinking(text.to_string())),
         },
     )
     .await?;
     answer.deep = body.deep;
 
+    let asked = chat.clone();
     let turn = blocking(move || {
-        nb.append_chat(&chat, &answer)?;
+        nb.append_chat(&asked, &answer)?;
         TurnView::new(answer, &Index::open(&nb.index_path())?)
     })
     .await?;
-    send_event(&tx, "done", &turn);
+    Ok(Answered {
+        chat,
+        question,
+        turn,
+    })
+}
+
+async fn run_ask(
+    state: AppState,
+    slug: String,
+    body: Question,
+    started: Instant,
+    tx: tokio::sync::mpsc::UnboundedSender<SseEvent>,
+) -> ApiResult<()> {
+    let answered = answer_question(state, slug, body, started, |event| match event {
+        AnswerEvent::Passages {
+            chat,
+            count,
+            sources,
+        } => send_event(
+            &tx,
+            "passages",
+            &serde_json::json!({ "chat": chat, "count": count, "sources": sources }),
+        ),
+        AnswerEvent::Text(text) => send_event(&tx, "text", &text),
+        AnswerEvent::Citation(citation) => send_event(&tx, "cite", &citation),
+        AnswerEvent::Thinking(text) => send_event(&tx, "thinking", &text),
+    })
+    .await?;
+    send_event(&tx, "done", &answered.turn);
     Ok(())
+}
+
+/// The conversation and the sources an answer was written from, as the SSE
+/// `passages` event reports them.
+#[derive(Serialize)]
+pub(crate) struct Passages {
+    chat: String,
+    count: usize,
+    sources: Vec<String>,
+}
+
+/// One answer in one JSON body: the content of the SSE events for the same
+/// question, so a client that cannot read a stream gets the same answer.
+#[derive(Serialize)]
+pub(crate) struct QuickAnswer {
+    chat_id: String,
+    question: String,
+    passages: Passages,
+    /// The answer text as the `text` events stream it, citations removed.
+    answer: String,
+    citations: Vec<Citation>,
+}
+
+/// Answers a question with one JSON response. The model call is the one the
+/// streaming endpoint makes; only the events' destination differs.
+pub(crate) async fn quick_ask_question(
+    State(state): State<AppState>,
+    UrlPath(slug): UrlPath<String>,
+    Body(body): Body<Question>,
+) -> ApiResult<Json<QuickAnswer>> {
+    let started = Instant::now();
+    check_question(&body.question)?;
+    check_notebook(&state, &slug, body.chat.as_deref()).await?;
+
+    let mut answer = String::new();
+    let mut citations = Vec::new();
+    let mut passages = None;
+    let asked = answer_question(state, slug, body, started, |event| match event {
+        AnswerEvent::Passages {
+            chat,
+            count,
+            sources,
+        } => {
+            passages = Some(Passages {
+                chat,
+                count,
+                sources,
+            });
+        }
+        AnswerEvent::Text(text) => answer.push_str(&text),
+        AnswerEvent::Citation(citation) => citations.push(citation),
+        // A one-shot client cannot show reasoning as it arrives.
+        AnswerEvent::Thinking(_) => {}
+    });
+    // Dropping the future on timeout closes the model stream. The turn is only
+    // saved after the last token, so a timed-out answer leaves no trace.
+    let answered = match tokio::time::timeout(QUICK_ASK_TIMEOUT, asked).await {
+        Ok(result) => result?,
+        Err(_) => {
+            return Err(ApiError(
+                StatusCode::GATEWAY_TIMEOUT,
+                "The answer took longer than a minute. Try again, or ask a shorter question."
+                    .into(),
+            ));
+        }
+    };
+    let passages = passages.unwrap_or(Passages {
+        chat: answered.chat.clone(),
+        count: 0,
+        sources: Vec::new(),
+    });
+    Ok(Json(QuickAnswer {
+        chat_id: answered.chat,
+        question: answered.question,
+        passages,
+        answer,
+        citations,
+    }))
 }
 
 /// Answer text split by the core's citation parser, so the UI never parses markers itself.
@@ -333,11 +489,11 @@ impl From<Answer> for TurnView {
 
 #[derive(Serialize)]
 pub(crate) struct ChatSummary {
-    id: String,
+    pub(crate) id: String,
     /// The conversation's first question.
-    title: String,
-    turns: usize,
-    updated: u64,
+    pub(crate) title: String,
+    pub(crate) turns: usize,
+    pub(crate) updated: u64,
 }
 
 pub(crate) async fn list_chats(
@@ -412,6 +568,122 @@ pub(crate) async fn export_chat(
     .await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ChatEmail {
+    /// One or more mailboxes, separated by commas or semicolons.
+    to: String,
+    format: MailFormat,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum MailFormat {
+    Markdown,
+    Html,
+    Plain,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Sent {
+    sent: bool,
+}
+
+/// Sends a saved conversation through the SMTP server from Settings, as
+/// Markdown, HTML or plain text. The notebook is read and rendered without its
+/// lock, before the network send.
+pub(crate) async fn email_chat(
+    State(state): State<AppState>,
+    UrlPath((slug, id)): UrlPath<(String, String)>,
+    Body(body): Body<ChatEmail>,
+) -> ApiResult<Json<Sent>> {
+    let config = state.settings().email.clone().ok_or_else(|| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            "Configure email in Settings first.".into(),
+        )
+    })?;
+    let recipients = email::recipients(&body.to, email::RECIPIENTS_MAX)?;
+    let key = format!("{slug}/email");
+    let (subject, text, html) = {
+        let state = state.clone();
+        let format = body.format;
+        blocking(move || {
+            let nb = open_notebook(&state, &slug)?;
+            let turns = read_chat(&nb, &id)?;
+            let Some(first) = turns.first() else {
+                return Err(ApiError(
+                    StatusCode::NOT_FOUND,
+                    "This conversation is empty.".into(),
+                ));
+            };
+            let subject = subject(first);
+            let (text, html) = match format {
+                MailFormat::Markdown => {
+                    let markdown = export::chat_markdown(&nb, &turns);
+                    (markdown.clone(), export::preformatted_html(&markdown))
+                }
+                MailFormat::Plain => {
+                    let plain = export::chat_plain(&nb, &turns);
+                    (plain.clone(), export::preformatted_html(&plain))
+                }
+                MailFormat::Html => (
+                    export::chat_plain(&nb, &turns),
+                    export::chat_html(&nb, &turns),
+                ),
+            };
+            let (text, html) = fit(text, html, email::BODY_MAX, CHAT_TOO_LONG);
+            Ok((subject, text, html))
+        })
+        .await?
+    };
+
+    state
+        .tracked(&key, "Sending the conversation by email", async {
+            for to in &recipients {
+                email::send(&config, to, &subject, &text, &html).await?;
+            }
+            Ok(Json(Sent { sent: true }))
+        })
+        .await
+}
+
+/// Fits both versions of a message into the email body cap. An over-long
+/// message keeps its first part and `note`; the HTML version is rebuilt from
+/// the shortened text so the two versions agree.
+pub(crate) fn fit(text: String, html: String, max: usize, note: &str) -> (String, String) {
+    if text.len() + html.len() <= max {
+        return (text, html);
+    }
+    let mut keep = text.len().min(max / 2);
+    loop {
+        while keep > 0 && !text.is_char_boundary(keep) {
+            keep -= 1;
+        }
+        let mut shortened = text[..keep].to_string();
+        shortened.push_str(note);
+        let html = export::preformatted_html(&shortened);
+        if shortened.len() + html.len() <= max || keep == 0 {
+            return (shortened, html);
+        }
+        keep /= 2;
+    }
+}
+
+/// The first question becomes the subject; whitespace collapses so a line
+/// break can't end the header early, and a very long question is shortened.
+fn subject(turn: &Answer) -> String {
+    let question = turn
+        .question
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut subject = format!("MaddyLab: {question}");
+    if subject.chars().count() > 120 {
+        subject = subject.chars().take(117).collect::<String>() + "...";
+    }
+    subject
+}
+
 pub(crate) async fn delete_chat(
     State(state): State<AppState>,
     UrlPath((slug, id)): UrlPath<(String, String)>,
@@ -471,5 +743,29 @@ mod tests {
         let _ = asking.await;
         let index = Index::open(&nb.index_path()).unwrap();
         assert_eq!(index.vector_count().unwrap(), vectors);
+    }
+
+    #[test]
+    fn an_over_long_message_keeps_its_first_part_and_a_note() {
+        let text = "Line one.\n".repeat(200);
+        let html = export::preformatted_html(&text);
+        let (text, html) = fit(text, html, 1024, CHAT_TOO_LONG);
+        assert!(
+            text.len() + html.len() <= 1024,
+            "{}",
+            text.len() + html.len()
+        );
+        assert!(text.starts_with("Line one."), "{text}");
+        assert!(text.contains("too long to email in full"), "{text}");
+        assert!(html.starts_with("<pre"), "{html}");
+        // The cut lands on a character boundary even for multi-byte text.
+        let multibyte = "é".repeat(500);
+        let (text, _) = fit(
+            multibyte.clone(),
+            export::preformatted_html(&multibyte),
+            1024,
+            CHAT_TOO_LONG,
+        );
+        assert!(text.len() + export::preformatted_html(&text).len() <= 1024);
     }
 }

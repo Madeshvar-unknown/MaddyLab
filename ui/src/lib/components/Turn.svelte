@@ -105,11 +105,14 @@
 
 	let nextUnverified = 0;
 	function showUnverified() {
-		const marks = article.querySelectorAll<HTMLElement>('.mark.unverified');
-		if (!marks.length) return;
-		const mark = marks[nextUnverified++ % marks.length];
-		mark.scrollIntoView({ block: 'center' });
-		mark.focus();
+		// The quote list is folded away by default; open it, then show a quote.
+		const sources = article.querySelector<HTMLDetailsElement>('details.sources');
+		if (sources) sources.open = true;
+		const entries = article.querySelectorAll<HTMLElement>('.apparatus .entry.unverified');
+		if (!entries.length) return;
+		const entry = entries[nextUnverified++ % entries.length];
+		entry.scrollIntoView({ block: 'center' });
+		entry.focus();
 	}
 </script>
 
@@ -309,6 +312,12 @@
 		font-weight: 600;
 		text-decoration: none;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.action:disabled {
 		color: var(--ink-2);

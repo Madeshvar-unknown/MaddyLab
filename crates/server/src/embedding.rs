@@ -4,11 +4,11 @@
 
 use std::sync::PoisonError;
 
-use bowerbird_core::embed::{self, Embedder};
-use bowerbird_core::index::Index;
+use maddylab_core::embed::{self, Embedder};
+use maddylab_core::index::Index;
 
+use crate::jobs::Progress;
 use crate::notebooks::NotebookView;
-use crate::speech::Progress;
 use crate::{ApiResult, AppState, blocking, open_notebook};
 
 pub(crate) fn start_embedding(state: &AppState, view: &NotebookView) {
@@ -44,7 +44,7 @@ async fn fill(state: &AppState, slug: &str, key: &str) -> ApiResult<()> {
     }
     let embedder = blocking(|| {
         Embedder::shared().ok_or_else(|| {
-            bowerbird_core::Error::Model("The search model failed to load.".into()).into()
+            maddylab_core::Error::Model("The search model failed to load.".into()).into()
         })
     })
     .await?;

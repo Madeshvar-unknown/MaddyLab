@@ -1,75 +1,31 @@
 //! Speech on this machine: audio overviews read aloud and recordings transcribed, one at a time.
 
+#[cfg(feature = "local-models")]
 use std::sync::PoisonError;
 
+#[cfg(feature = "local-models")]
 use axum::http::StatusCode;
-use bowerbird_core::index::Index;
-use bowerbird_core::settings;
-use bowerbird_core::transcript;
-use serde::Serialize;
+#[cfg(feature = "local-models")]
+use maddylab_core::index::Index;
+#[cfg(feature = "local-models")]
+use maddylab_core::settings;
+#[cfg(feature = "local-models")]
+use maddylab_core::transcript;
 
+#[cfg(feature = "local-models")]
+use crate::AppState;
+#[cfg(feature = "local-models")]
+use crate::jobs::Progress;
+#[cfg(feature = "local-models")]
 use crate::notebooks::NotebookView;
+#[cfg(feature = "local-models")]
 use crate::studio::{read_study, update_study};
-use crate::{ApiError, AppState, blocking, open_notebook, write_json};
-
-/// How far a recording, a transcription, OCR of a scan, or a notebook's embedding got.
-#[derive(Clone, Serialize)]
-#[serde(tag = "stage", rename_all = "lowercase")]
-pub(crate) enum Progress {
-    /// Behind another recording or transcription.
-    Waiting,
-    /// Fetching a speech model, which happens once.
-    Downloading { done: u64, total: u64 },
-    /// Lines read aloud so far.
-    Speaking { done: usize, total: usize },
-    /// Seconds transcribed so far, of the total when the file states it.
-    Listening { done: f64, total: Option<f64> },
-    /// Chunks embedded for search by meaning, of the notebook's total.
-    Embedding { done: u64, total: u64 },
-    /// Pages of a scanned PDF read by OCR so far.
-    Reading { done: usize, total: usize },
-    /// Stopped with this problem; not retried until the server restarts.
-    Failed { problem: String },
-}
-
-impl AppState {
-    /// Marks a job as queued; false when it is already under way.
-    pub(crate) fn claim_job(&self, key: &str) -> bool {
-        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        if jobs.contains_key(key) {
-            return false;
-        }
-        jobs.insert(key.to_string(), Progress::Waiting);
-        true
-    }
-
-    pub(crate) fn job(&self, key: &str) -> Option<Progress> {
-        self.jobs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(key)
-            .cloned()
-    }
-
-    pub(crate) fn report(&self, key: &str) -> impl Fn(Progress) + Send + Sync + 'static {
-        let (jobs, key) = (self.jobs.clone(), key.to_string());
-        move |stage| {
-            jobs.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(key.clone(), stage);
-        }
-    }
-
-    pub(crate) fn finish_job(&self, key: &str) {
-        self.jobs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(key);
-    }
-}
+#[cfg(feature = "local-models")]
+use crate::{ApiError, blocking, open_notebook, write_json};
 
 /// Transcribes the recordings that have no transcript yet, including any a
 /// restart interrupted.
+#[cfg(feature = "local-models")]
 pub(crate) fn start_transcriptions(state: &AppState, view: &NotebookView) {
     for source in view.sources.iter().filter(|s| s.transcribing.is_some()) {
         tokio::spawn(transcribe_source(
@@ -80,16 +36,18 @@ pub(crate) fn start_transcriptions(state: &AppState, view: &NotebookView) {
     }
 }
 
+#[cfg(feature = "local-models")]
 async fn transcribe_source(state: AppState, slug: String, id: String) {
     let model = download_transcriber(state.report(&format!("{slug}/sources/{id}")));
     transcribe_with(state, slug, id, model).await;
 }
 
+#[cfg(feature = "local-models")]
 async fn download_transcriber(progress: impl Fn(Progress)) -> Result<(), String> {
     let dir = settings::models_dir().join("whisper");
-    if !bowerbird_speech::transcriber_ready(&dir) {
+    if !maddylab_speech::transcriber_ready(&dir) {
         progress(Progress::Downloading { done: 0, total: 0 });
-        bowerbird_speech::download_transcriber(&dir, |done, total| {
+        maddylab_speech::download_transcriber(&dir, |done, total| {
             progress(Progress::Downloading { done, total })
         })
         .await
@@ -103,6 +61,7 @@ async fn download_transcriber(progress: impl Fn(Progress)) -> Result<(), String>
 /// transcribe is kept beside the recording, so it is shown instead of retried.
 /// A failed download says nothing about the recording, so it only takes the
 /// job's place, and a restart tries again.
+#[cfg(feature = "local-models")]
 async fn transcribe_with(
     state: AppState,
     slug: String,
@@ -127,7 +86,7 @@ async fn transcribe_with(
                 let nb = open_notebook(&state, &slug)?;
                 if let Some(source) = nb.source(&id) {
                     std::fs::write(nb.transcript_failure_path(source), problem)
-                        .map_err(bowerbird_core::Error::from)?;
+                        .map_err(maddylab_core::Error::from)?;
                 }
                 Ok(())
             }
@@ -138,6 +97,7 @@ async fn transcribe_with(
     state.finish_job(&key);
 }
 
+#[cfg(feature = "local-models")]
 async fn transcription(state: &AppState, slug: &str, id: &str, key: &str) -> Result<(), String> {
     let progress = state.report(key);
     let dir = settings::models_dir().join("whisper");
@@ -149,7 +109,7 @@ async fn transcription(state: &AppState, slug: &str, id: &str, key: &str) -> Res
                 ApiError(StatusCode::NOT_FOUND, "The recording was removed.".into())
             })?;
             let bytes =
-                std::fs::read(nb.source_path(source)).map_err(bowerbird_core::Error::from)?;
+                std::fs::read(nb.source_path(source)).map_err(maddylab_core::Error::from)?;
             Ok((bytes, source.title.clone()))
         }
     })
@@ -160,7 +120,7 @@ async fn transcription(state: &AppState, slug: &str, id: &str, key: &str) -> Res
         total: None,
     });
     let said = tokio::task::spawn_blocking(move || {
-        let listener = bowerbird_speech::listen::Listener::load(&dir).map_err(|e| e.to_string())?;
+        let listener = maddylab_speech::listen::Listener::load(&dir).map_err(|e| e.to_string())?;
         listener
             .transcribe(&bytes, |done, total| {
                 progress(Progress::Listening { done, total })
@@ -192,7 +152,7 @@ async fn transcription(state: &AppState, slug: &str, id: &str, key: &str) -> Res
             let tmp = path.with_extension("md.tmp");
             std::fs::write(&tmp, markdown)
                 .and_then(|()| std::fs::rename(&tmp, &path))
-                .map_err(bowerbird_core::Error::from)?;
+                .map_err(maddylab_core::Error::from)?;
             Index::open_synced(&nb)?;
             Ok(())
         }
@@ -203,6 +163,7 @@ async fn transcription(state: &AppState, slug: &str, id: &str, key: &str) -> Res
 
 /// Reads an audio overview's script aloud and saves the recording beside it,
 /// after any recording already running. A failure is saved with the set.
+#[cfg(feature = "local-models")]
 pub(crate) async fn record_audio(state: AppState, slug: String, id: String) {
     let key = format!("{slug}/studio/{id}");
     if !state.claim_job(&key) {
@@ -227,12 +188,13 @@ pub(crate) async fn record_audio(state: AppState, slug: String, id: String) {
     state.finish_job(&key);
 }
 
+#[cfg(feature = "local-models")]
 async fn recording(state: &AppState, slug: &str, id: &str, key: &str) -> Result<(), String> {
     let progress = state.report(key);
     let dir = settings::models_dir().join("kokoro");
-    if !bowerbird_speech::voices_ready(&dir) {
+    if !maddylab_speech::voices_ready(&dir) {
         progress(Progress::Downloading { done: 0, total: 0 });
-        bowerbird_speech::download_voices(&dir, |done, total| {
+        maddylab_speech::download_voices(&dir, |done, total| {
             progress(Progress::Downloading { done, total })
         })
         .await
@@ -253,8 +215,8 @@ async fn recording(state: &AppState, slug: &str, id: &str, key: &str) -> Result<
     let total = lines.len();
     progress(Progress::Speaking { done: 0, total });
     let (ogg, starts, seconds) = tokio::task::spawn_blocking(move || {
-        let speaker = bowerbird_speech::Speaker::load(&dir).map_err(|e| e.to_string())?;
-        let rate = bowerbird_speech::SAMPLE_RATE as f32;
+        let speaker = maddylab_speech::Speaker::load(&dir).map_err(|e| e.to_string())?;
+        let rate = maddylab_speech::SAMPLE_RATE as f32;
         let mut samples = Vec::new();
         let mut starts = Vec::with_capacity(total);
         let mut previous = None;
@@ -276,7 +238,7 @@ async fn recording(state: &AppState, slug: &str, id: &str, key: &str) -> Result<
             previous = Some(*host);
             progress(Progress::Speaking { done: i + 1, total });
         }
-        let ogg = bowerbird_speech::ogg_opus(&samples).map_err(|e| e.to_string())?;
+        let ogg = maddylab_speech::ogg_opus(&samples).map_err(|e| e.to_string())?;
         Ok::<_, String>((ogg, starts, samples.len() as f32 / rate))
     })
     .await
@@ -292,23 +254,25 @@ async fn recording(state: &AppState, slug: &str, id: &str, key: &str) -> Result<
             let tmp = path.with_extension("ogg.tmp");
             std::fs::write(&tmp, &ogg)
                 .and_then(|()| std::fs::rename(&tmp, &path))
-                .map_err(bowerbird_core::Error::from)?;
+                .map_err(maddylab_core::Error::from)?;
             if let Some(audio) = &mut set.audio {
                 for (line, start) in audio.lines.iter_mut().zip(starts) {
                     line.start = start;
                 }
                 audio.seconds = seconds;
             }
-            write_json(&nb.item_path("studio", &id, "json")?, &set)
+            write_json(&nb.item_path("studio", &id, "json")?, &set)?;
+            nb.record_change(maddylab_core::notebook::ChangeKind::Studio, &id, false)?;
+            Ok(())
         }
     })
     .await
     .map_err(|e| e.1)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "local-models"))]
 mod tests {
-    use bowerbird_core::notebook::Notebook;
+    use maddylab_core::notebook::Notebook;
 
     use super::*;
     use crate::tests::test_state;

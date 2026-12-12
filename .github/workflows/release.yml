@@ -16,7 +16,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  BOWERBIRD_PDFIUM_DIR: ${{ github.workspace }}/vendor/pdfium/lib
+  MADDYLAB_PDFIUM_DIR: ${{ github.workspace }}/vendor/pdfium/lib
   # whisper.cpp otherwise compiles for the CPU of the machine that builds it,
   # and a cached or published build can crash on a different one.
   GGML_NATIVE: "OFF"
@@ -29,7 +29,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev cmake clang xdg-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev cmake clang xdg-utils libdbus-1-dev pkg-config
       # The Rust version and components come from rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -105,11 +105,11 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm --prefix ui ci
       - run: scripts/windows.sh
-      - run: cd dist && zip -r bowerbird-windows-x64.zip bowerbird-windows
+      - run: cd dist && zip -r maddylab-windows-x64.zip maddylab-windows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
-          path: dist/bowerbird-windows-x64.zip
+          path: dist/maddylab-windows-x64.zip
 
   android:
     runs-on: ubuntu-24.04
@@ -136,7 +136,7 @@ jobs:
         run: |
           [ -n "$ANDROID_KEYSTORE" ] || exit 0
           echo "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
-          printf 'storeFile=%s\nkeyAlias=bowerbird\npassword=%s\n' "$RUNNER_TEMP/release.jks" "$ANDROID_KEYSTORE_PASSWORD" \
+          printf 'storeFile=%s\nkeyAlias=maddylab\npassword=%s\n' "$RUNNER_TEMP/release.jks" "$ANDROID_KEYSTORE_PASSWORD" \
             > crates/desktop/gen/android/keystore.properties
       # The runner image ships the SDK and NDK; the env context can't read runner variables.
       - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/android.sh

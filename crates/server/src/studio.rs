@@ -8,15 +8,17 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use bowerbird_core::ask::{self, Citation};
-use bowerbird_core::notebook::Notebook;
-use bowerbird_core::pptx;
-use bowerbird_core::study::{self, Difficulty, Kind, StudySet};
 use futures::Stream;
+use maddylab_core::ask::{self, Citation};
+use maddylab_core::notebook::{ChangeKind, Notebook};
+use maddylab_core::pptx;
+use maddylab_core::study::{self, Difficulty, Kind, StudySet};
 use serde::{Deserialize, Serialize};
 
 use crate::chats::send_event;
-use crate::speech::{Progress, record_audio};
+use crate::jobs::Progress;
+#[cfg(feature = "local-models")]
+use crate::speech::record_audio;
 use crate::{
     ApiError, ApiResult, AppState, Body, blocking, detached, notebook_dir, open_notebook, prepare,
     unix_now, write_json,
@@ -60,7 +62,7 @@ fn study_view(id: String, set: StudySet) -> StudyView {
 
 pub(crate) fn read_study(nb: &Notebook, id: &str) -> ApiResult<StudySet> {
     let path = nb.item_path("studio", id, "json")?;
-    let raw = std::fs::read_to_string(&path).map_err(bowerbird_core::Error::from)?;
+    let raw = std::fs::read_to_string(&path).map_err(maddylab_core::Error::from)?;
     serde_json::from_str(&raw).map_err(|e| {
         ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -114,14 +116,17 @@ pub(crate) async fn study_set(
     let mut view = study_view(id.1.clone(), set);
     view.recording = state.job(&key);
     // A recording stopped by a restart picks up again when its set is opened.
-    let unrecorded = view
-        .set
-        .audio
-        .as_ref()
-        .is_some_and(|a| a.seconds == 0.0 && a.problem.is_empty());
-    if unrecorded && view.recording.is_none() {
-        tokio::spawn(record_audio(state, id.0, id.1));
-        view.recording = Some(Progress::Waiting);
+    #[cfg(feature = "local-models")]
+    {
+        let unrecorded = view
+            .set
+            .audio
+            .as_ref()
+            .is_some_and(|a| a.seconds == 0.0 && a.problem.is_empty());
+        if unrecorded && view.recording.is_none() {
+            tokio::spawn(record_audio(state, id.0, id.1));
+            view.recording = Some(Progress::Waiting);
+        }
     }
     Ok(Json(view))
 }
@@ -181,6 +186,15 @@ pub(crate) struct NewStudy {
 }
 
 fn build_study_request(body: NewStudy) -> ApiResult<study::Request> {
+    // Without a speech model there is no way to record the script, so don't
+    // spend a model call writing one.
+    #[cfg(not(feature = "local-models"))]
+    if body.kind == Kind::Audio {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Audio overviews are disabled in this build.".into(),
+        ));
+    }
     // A mind map has no count; its size comes from the sources.
     let (usual, most) = match body.kind {
         Kind::Flashcards => (20, 40),
@@ -287,20 +301,26 @@ async fn study_job(
         },
     )
     .await?;
+    #[cfg_attr(not(feature = "local-models"), allow(unused_variables))]
     let (view, recorder) = blocking({
         let state = state.clone();
         let slug = slug.clone();
         move || {
             let lock = state.lock_for(&slug);
             let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            std::fs::create_dir_all(nb.dir.join("studio")).map_err(bowerbird_core::Error::from)?;
+            std::fs::create_dir_all(nb.dir.join("studio")).map_err(maddylab_core::Error::from)?;
             let id = nb.new_item_id("studio", "json");
             write_json(&nb.item_path("studio", &id, "json")?, &set)?;
+            nb.record_change(ChangeKind::Studio, &id, false)?;
+            #[cfg(feature = "local-models")]
             let recorder = set.audio.is_some().then(|| id.clone());
+            #[cfg(not(feature = "local-models"))]
+            let recorder: Option<String> = None;
             Ok((study_view(id, set), recorder))
         }
     })
     .await?;
+    #[cfg(feature = "local-models")]
     if let Some(id) = recorder {
         tokio::spawn(record_audio(state, slug, id));
     }
@@ -340,7 +360,7 @@ pub(crate) async fn delete_study(
         nb.delete_item("studio", &id, "json")?;
         match std::fs::remove_file(nb.item_path("studio", &id, "ogg")?) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(bowerbird_core::Error::from(e).into());
+                return Err(maddylab_core::Error::from(e).into());
             }
             _ => {}
         }
@@ -354,7 +374,7 @@ pub(crate) fn update_study(
     state: &AppState,
     slug: &str,
     id: String,
-    change: impl FnOnce(&mut StudySet) -> bowerbird_core::Result<()>,
+    change: impl FnOnce(&mut StudySet) -> maddylab_core::Result<()>,
 ) -> ApiResult<StudyView> {
     let lock = state.lock_for(slug);
     let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -362,6 +382,7 @@ pub(crate) fn update_study(
     let mut set = read_study(&nb, &id)?;
     change(&mut set)?;
     write_json(&nb.item_path("studio", &id, "json")?, &set)?;
+    nb.record_change(ChangeKind::Studio, &id, false)?;
     Ok(study_view(id, set))
 }
 
@@ -402,4 +423,29 @@ pub(crate) async fn record_attempt(
         .map(Json)
     })
     .await
+}
+
+#[cfg(all(test, not(feature = "local-models")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_overviews_are_refused_without_a_speech_model() {
+        let refused = build_study_request(NewStudy {
+            kind: Kind::Audio,
+            count: None,
+            difficulty: Difficulty::default(),
+            topic: String::new(),
+            describe: String::new(),
+            format: study::AudioFormat::default(),
+        })
+        .err()
+        .unwrap();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        assert!(
+            refused.1.contains("Audio overviews are disabled"),
+            "{}",
+            refused.1
+        );
+    }
 }

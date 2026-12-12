@@ -4,18 +4,19 @@ use std::process::ExitCode;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use bowerbird_core::ask::{self, Event};
-use bowerbird_core::embed::{self, Embedder};
-use bowerbird_core::index::Index;
-use bowerbird_core::notebook::{self, Notebook};
-use bowerbird_core::retrieve;
-use bowerbird_core::settings::{Settings, Thinking};
-use bowerbird_core::youtube;
 use clap::{Parser, Subcommand};
+use maddylab_core::ask::{self, Event};
+#[cfg(feature = "local-models")]
+use maddylab_core::embed::{self, Embedder};
+use maddylab_core::index::Index;
+use maddylab_core::notebook::{self, Notebook};
+use maddylab_core::retrieve;
+use maddylab_core::settings::{Settings, Thinking};
+use maddylab_core::youtube;
 
 #[derive(Parser)]
 #[command(
-    name = "bowerbird",
+    name = "maddylab",
     version,
     about = "Ask your own sources questions and get answers you can check."
 )]
@@ -144,7 +145,7 @@ fn add_from_folder(
     nb: &mut Notebook,
     root: &Path,
     file: &Path,
-) -> bowerbird_core::Result<notebook::Source> {
+) -> maddylab_core::Result<notebook::Source> {
     let inside = file.strip_prefix(root).unwrap_or(file);
     let folders: Vec<_> = root
         .file_name()
@@ -219,6 +220,8 @@ async fn add(name: &str, items: &[String], title: Option<&str>) -> CliResult {
         }
     }
     let started = Instant::now();
+    // Only the local-model build puts vectors in the index.
+    #[cfg_attr(not(feature = "local-models"), allow(unused_mut))]
     let (mut index, report) = Index::open_synced(&nb)?;
     for (id, err) in &report.failed {
         let letter = nb.source(id).map_or("?", |s| s.letter.as_str());
@@ -231,6 +234,7 @@ async fn add(name: &str, items: &[String], title: Option<&str>) -> CliResult {
         started.elapsed().as_secs_f64() * 1000.0,
         index.chunk_count()?
     );
+    #[cfg(feature = "local-models")]
     if index.vector_count()? < index.chunk_count()? {
         embed_new_chunks(&mut index).await?;
     }
@@ -238,6 +242,7 @@ async fn add(name: &str, items: &[String], title: Option<&str>) -> CliResult {
 }
 
 /// Embeds the chunks that have no vector, downloading the search model once.
+#[cfg(feature = "local-models")]
 async fn embed_new_chunks(index: &mut Index) -> CliResult {
     let dir = embed::dir();
     if !embed::ready(&dir) {

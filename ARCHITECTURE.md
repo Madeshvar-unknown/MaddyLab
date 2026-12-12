@@ -1,13 +1,13 @@
 # Architecture
 
-Bowerbird is a Rust workspace with a SvelteKit front end. One library holds
+MaddyLab is a Rust workspace with a SvelteKit front end. One library holds
 everything a notebook does; a local HTTP server exposes it; the web app, the
 desktop app and the Android app all talk to that server.
 
 ```text
 crates/core      the library: notebooks, extraction, index, retrieval, answers, study material
 crates/server    HTTP API (axum) over the core, and the built UI from the same origin
-crates/cli       the `bowerbird` command: add, ask, search
+crates/cli       the `maddylab` command: add, ask, search
 crates/speech    speech on this machine: Kokoro read-aloud, Whisper transcription
 crates/desktop   Tauri 2 shell for Linux, Windows and Android, running the server in-process
 ui/              SvelteKit single-page app (no server rendering), built to ui/build
@@ -17,7 +17,7 @@ ui/              SvelteKit single-page app (no server rendering), built to ui/bu
 
 A notebook is a folder of plain files (layout in the README). `notebook.toml`
 lists the sources with their letters; the originals sit in `sources/`, notes
-are Markdown, conversations are JSON lines. `.bowerbird/index.sqlite` is a
+are Markdown, conversations are JSON lines. `.maddylab/index.sqlite` is a
 cache built from those files and rebuilt when it is missing or from another
 version (`index::VERSION`).
 
@@ -48,13 +48,21 @@ saved answer keeps naming the same source after another is removed.
    `speech::listen`). OCR text and transcripts are written beside the source
    in `sources/`, so they survive an index rebuild; vectors live in the index
    and are filled in again after one.
+5. Work that has no line of its own in the page — fetching a Google Doc,
+   sending a conversation by email — reports through `server::jobs`. The
+   server keeps one map of jobs keyed by `"{slug}/..."`: a job starts waiting,
+   reports how far it got, and is removed when it finishes. A failure stays
+   in the map for ten minutes and is listed by `NotebookView.failures`, so a
+   fetch that failed while the reader was elsewhere is still visible.
+   Expiry also lets a retry claim the same key again.
 
 ## Answering a question
 
-1. `retrieve::rank` searches by keyword (FTS5, BM25) and, once vectors exist,
-   by meaning (EmbeddingGemma vectors, scored against every stored vector),
-   and fuses the two lists by weighted reciprocal rank. The best hit of each
-   source among the candidates is kept even outside the top 8.
+1. `retrieve::rank` searches by keyword (FTS5, BM25) and, in a `local-models`
+   build once vectors exist, by meaning (EmbeddingGemma vectors, scored against
+   every stored vector), and fuses the two lists by weighted reciprocal rank.
+   The best hit of each source among the candidates is kept even outside the
+   top 8.
 2. `retrieve::gather` picks passages within a character budget: the hits,
    then their neighbors in the same section. When no keyword matches, an
    overview of every source fills the room the nearest passages by meaning
@@ -91,10 +99,50 @@ own window holds the token. Addresses a web
 page chooses, such as its pictures, are held to the public internet, except
 on the page's own host when the page itself was allowed off it.
 
+`lib.rs` builds one router and nests it at both `/api` and `/api/v1`, so the
+mobile clients can move to the versioned prefix without a second handler set.
+`openapi.rs` writes the document for the stable client routes, and
+`docs/API.md` is the prose guide. `settings.rs` keeps `settings.toml` in step
+with the API: it stores the model, thinking level, helper model, web-search and
+image-search choices, SMTP details, the Google OAuth client and its tokens, and
+provider keys. Secrets are handled by `core::secrets`: provider keys, the SMTP
+password and the Google client secret and tokens go to the OS keychain
+(Windows Credential Manager, macOS Keychain, Linux Secret Service), and
+`settings.toml` keeps only an empty marker naming each stored key. On a host
+without a keychain, or when a keychain write fails, `Settings::save_with`
+leaves the secret in the file, still readable only by the user. A plaintext
+0.2.1 file migrates on first load. Responses show whether a secret exists
+(`has_password`, `connected`), never the secret itself, and a `PUT` with an
+empty password keeps the saved one.
+
 Work that changes a notebook takes that notebook's lock, so two requests never
 rewrite `notebook.toml` or index the same source at once. Speech and OCR
 each use every core, so they take turns; vectors are filled for one notebook
-at a time.
+at a time. Network calls — Drive, image downloads, SMTP — happen outside the
+lock, and `AppState::detached` lets a dropped request finish its work.
+
+## Sources from elsewhere
+
+`core::gdocs::Drive` talks to Google (`google.rs` holds the OAuth consent
+redirect and token refresh) and saves an exported Doc as a Markdown source, so
+it remains readable offline. `sources::add_image` takes a picture URL from
+`core::search::search_images` (Google, Bing, SearXNG or DuckDuckGo, default
+DuckDuckGo), fetches it through `web::fetch` under the public-internet rule,
+caps it at 15 MB, refuses SVG and a declared-versus-sniffed type mismatch, and
+writes a Markdown source with title, page and license beside the file.
+`core::email` (lettre) sends one multipart message per recipient; the SMTP
+password is scrubbed from errors, and plain SMTP is allowed only on loopback.
+Import and export go through `core::export`, which checks zip entries before
+writing anything.
+
+## Cloud-only build
+
+The default features are empty; `local-models` turns the engines on in core,
+server and CLI. In the cloud build `embed`, `ocr`, `transcript` and the speech
+crate are compiled out (or refused with an explanation), `retrieve::rank`
+answers from FTS5 alone, and adding a scan stores the source with its failure
+reason. Source kinds, the index schema and `notebook.toml` are unchanged, so a
+library written by either build opens in the other.
 
 ## Desktop and Android
 

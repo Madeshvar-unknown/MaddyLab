@@ -24,10 +24,10 @@
 	}
 </script>
 
-<svelte:head><title>Sign in · Bowerbird</title></svelte:head>
+<svelte:head><title>Sign in · MaddyLab</title></svelte:head>
 
 <div class="page">
-	<h1>Bowerbird</h1>
+	<h1>MaddyLab</h1>
 	<form onsubmit={signIn}>
 		<label for="password">Password</label>
 		<div class="inline">
@@ -40,10 +40,10 @@
 				bind:value={password}
 				required
 			/>
-			<button class="primary" disabled={busy || !password}>Sign in</button>
+			<button class="btn btn-primary" disabled={busy || !password}>Sign in</button>
 		</div>
 		<p class="hint" id="password-hint">
-			The password is the <code>BOWERBIRD_TOKEN</code> this server was started with. This browser stays signed in for
+			The password is the <code>MADDYLAB_TOKEN</code> this server was started with. This browser stays signed in for
 			30 days.
 		</p>
 		{#if error}<p class="problem" role="alert">{error}</p>{/if}
@@ -57,12 +57,12 @@
 		padding: 18vh 0 6rem;
 	}
 	h1 {
-		margin: 0 0 1.75rem;
+		margin: 0 0 2rem;
 		font-size: var(--t-display);
 		font-weight: 500;
 		font-variation-settings: 'opsz' 72;
 		line-height: 1.08;
-		letter-spacing: -0.015em;
+		letter-spacing: -0.02em;
 	}
 	label {
 		display: block;
@@ -79,39 +79,33 @@
 	input {
 		flex: 1;
 		min-width: 0;
-		padding: calc(0.5rem - var(--cap-lift)) 0.65rem calc(0.5rem + var(--cap-lift));
-		border: 0;
-		border-radius: 4px;
+		height: var(--control-h);
+		padding: 0 0.75rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
 		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
 	}
 	input:focus {
-		outline: 1px solid var(--ink);
-		outline-offset: 0;
-	}
-	.primary {
-		padding: calc(0.45rem - var(--cap-lift)) 1rem calc(0.45rem + var(--cap-lift));
-		border: 1px solid var(--rubric);
-		border-radius: 4px;
-		background: var(--rubric);
-		color: var(--on-accent);
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.primary:disabled {
-		border-color: var(--line);
-		background: transparent;
-		color: var(--ink-2);
-		cursor: default;
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 	.hint {
-		margin: 0.5rem 0 0;
+		margin: 0.75rem 0 0;
 		font-size: var(--t-xs);
 		font-style: italic;
+		line-height: 1.5;
 		color: var(--ink-2);
 	}
+	.hint code {
+		font-family: var(--mono);
+		font-size: 0.9em;
+	}
 	.problem {
-		margin: 0.5rem 0 0;
+		margin: 0.75rem 0 0;
 		color: var(--danger);
 	}
 </style>

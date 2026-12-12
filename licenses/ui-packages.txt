@@ -1,4 +1,4 @@
-npm packages whose code is bundled into the Bowerbird web app, with their licenses.
+npm packages whose code is bundled into the MaddyLab web app, with their licenses.
 
 ==============================================================================
 @fontsource-variable/literata 5.3.0 (OFL-1.1)

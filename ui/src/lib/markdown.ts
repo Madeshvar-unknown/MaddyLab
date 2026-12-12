@@ -18,7 +18,9 @@ export type Block =
 	| { kind: 'h'; children: Inline[] }
 	| { kind: 'ul' | 'ol'; items: Inline[][] }
 	| { kind: 'quote'; children: Inline[] }
-	| { kind: 'pre'; text: string };
+	| { kind: 'pre'; text: string }
+	/** The first row is the header; a cell is its inline content. */
+	| { kind: 'table'; rows: Inline[][][] };
 
 const OPEN = '';
 const CLOSE = '';
@@ -94,6 +96,86 @@ export function inline(src: string): Inline[] {
 
 const CLOSING_PUNCTUATION = /^[.,;:!?)\]”’"']+/;
 
+/** The second row of a Markdown table: cells of dashes with optional colons. */
+const TABLE_DIVIDER = /^[ \t]*\|?([ \t]*:?-+:?[ \t]*\|)+[ \t]*(:?-+:?[ \t]*)?$/;
+
+/** Cells of a table row as plain strings, without the pipes around them.
+ * A pipe inside `[...]` belongs to a citation quote (`[[A11|quote]]`), not
+ * to the table, so bracket depth keeps the row's columns intact. */
+function tableCells(line: string): string[] {
+	let body = line.trim();
+	if (body.startsWith('|')) body = body.slice(1);
+	if (body.endsWith('|')) body = body.slice(0, -1);
+	const cells: string[] = [];
+	let cell = '';
+	let brackets = 0;
+	let code = false;
+	for (let i = 0; i < body.length; i++) {
+		const ch = body[i];
+		if (ch === '\\' && body[i + 1] === '|') {
+			cell += '|';
+			i++;
+			continue;
+		}
+		if (ch === '`') code = !code;
+		else if (!code && ch === '[') brackets++;
+		else if (!code && ch === ']' && brackets > 0) brackets--;
+		if (ch === '|' && !code && brackets === 0) {
+			cells.push(cell.trim());
+			cell = '';
+			continue;
+		}
+		cell += ch;
+	}
+	cells.push(cell.trim());
+	return cells;
+}
+
+/** A line that opens a new block instead of continuing a table cell. */
+const TABLE_BREAK = /^\s*(#{1,6}\s|```|~~~|[-*+]\s|\d+[.)]\s|>)/;
+
+/** Rewrites Markdown table blocks so every row stays on one line, starts and
+ * ends with a pipe, and has as many cells as the header row. Models sometimes
+ * wrap a cell onto a second line or stop a row early; the missing cells would
+ * leave empty, unbordered columns in the rendered answer. */
+export function normalizeTables(src: string): string {
+	const lines = src.replace(/\r\n?/g, '\n').split('\n');
+	const out: string[] = [];
+	const row = (line: string, columns: number): string => {
+		let body = line.trim();
+		if (!body.startsWith('|')) body = `| ${body}`;
+		if (!body.endsWith('|')) body = `${body} |`;
+		const missing = columns - tableCells(body).length;
+		return missing > 0 ? body + '  |'.repeat(missing) : body;
+	};
+	const incomplete = (line: string, columns: number): boolean =>
+		!line.trimEnd().endsWith('|') || tableCells(line).length < columns;
+
+	for (let i = 0; i < lines.length; i++) {
+		const header = lines[i];
+		if (!header.trimStart().startsWith('|') || !TABLE_DIVIDER.test(lines[i + 1] ?? '')) {
+			out.push(header);
+			continue;
+		}
+		const columns = tableCells(header).length;
+		out.push(row(header, columns));
+		out.push(lines[++i]);
+		while (i + 1 < lines.length) {
+			const next = lines[i + 1];
+			if (next.trimStart().startsWith('|')) {
+				out.push(row(next, columns));
+				i++;
+			} else if (incomplete(lines[i], columns) && next.trim() && !TABLE_BREAK.test(next)) {
+				// A cell wrapped onto the next line: put it back on this row.
+				lines[i] += ` ${next.trim()}`;
+				out[out.length - 1] = row(lines[i], columns);
+				i++;
+			} else break;
+		}
+	}
+	return out.join('\n');
+}
+
 /** Wraps each run of citations with the word before it and the punctuation
  * after it, so a mark never starts a line or leaves a lone period behind. */
 function glue(nodes: Inline[]): Inline[] {
@@ -126,7 +208,7 @@ function glue(nodes: Inline[]): Inline[] {
 
 export function parse(src: string): Block[] {
 	const blocks: Block[] = [];
-	const lines = src.replace(/\r\n?/g, '\n').split('\n');
+	const lines = normalizeTables(src).split('\n');
 	let para: string[] = [];
 	let list: { kind: 'ul' | 'ol'; items: string[] } | null = null;
 	const flushPara = () => {
@@ -159,6 +241,17 @@ export function parse(src: string): Block[] {
 			flushPara();
 			flushList();
 			blocks.push({ kind: 'h', children: inline(heading[1]) });
+			continue;
+		}
+		// A table is a row starting with "|" followed by a divider row.
+		if (line.trimStart().startsWith('|') && TABLE_DIVIDER.test(lines[i + 1] ?? '')) {
+			flushPara();
+			flushList();
+			const rows = [tableCells(line)];
+			i += 2;
+			while (i < lines.length && lines[i].trimStart().startsWith('|')) rows.push(tableCells(lines[i++]));
+			i--;
+			blocks.push({ kind: 'table', rows: rows.map((row) => row.map(inline)) });
 			continue;
 		}
 		const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
@@ -203,8 +296,10 @@ export function citeRuns(blocks: Block[]): number[][] {
 	return blocks.flatMap((block) =>
 		block.kind === 'ul' || block.kind === 'ol'
 			? block.items.map((item) => collect(item, []))
-			: 'children' in block
-				? [collect(block.children, [])]
-				: []
+			: block.kind === 'table'
+				? block.rows.flatMap((row) => row.map((cell) => collect(cell, [])))
+				: 'children' in block
+					? [collect(block.children, [])]
+					: []
 	);
 }

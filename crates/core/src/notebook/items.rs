@@ -1,11 +1,11 @@
 //! What a notebook keeps beside its sources, each as one file in a folder
 //! of its kind: notes, conversations and study sets.
 
-use std::io::Write as _;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Notebook, not_found, unix_secs, valid_id};
 use crate::{Error, Result};
@@ -20,6 +20,41 @@ pub struct Item {
 /// Conversation the command line writes to, and the one conversation of
 /// notebooks made before they could hold several.
 pub const FIRST_CHAT: &str = "log";
+
+/// Name of the append-only change log under `.maddylab/`.
+pub const CHANGES_FILE: &str = "changes.jsonl";
+
+/// One kind of thing a notebook holds, as `sync` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChangeKind {
+    Source,
+    Chat,
+    Note,
+    Studio,
+}
+
+/// A write to a notebook, kept so a client can fetch what changed since it
+/// last looked instead of the whole notebook.
+#[derive(Debug, Clone)]
+pub struct Change {
+    /// Unix seconds, strictly later than the previous change's.
+    pub ts: u64,
+    pub kind: ChangeKind,
+    pub id: String,
+    /// The item was removed, so `id` no longer exists.
+    pub deleted: bool,
+}
+
+/// One line of `changes.jsonl`.
+#[derive(Serialize, Deserialize)]
+struct ChangeRecord {
+    ts: u64,
+    kind: ChangeKind,
+    id: String,
+    #[serde(default)]
+    deleted: bool,
+}
 
 /// Splits a note file into its title (the first line's `# ` heading) and body.
 fn split_note(raw: &str) -> (String, String) {
@@ -94,7 +129,17 @@ impl Notebook {
                 not_found(format!("Nothing in {folder} is called “{id}”."))
             }
             _ => e.into(),
-        })
+        })?;
+        let kind = match folder {
+            "chats" => Some(ChangeKind::Chat),
+            "notes" => Some(ChangeKind::Note),
+            "studio" => Some(ChangeKind::Studio),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            self.record_change(kind, id, true)?;
+        }
+        Ok(())
     }
 
     pub fn append_chat(&self, chat: &str, record: &impl Serialize) -> Result<()> {
@@ -106,7 +151,7 @@ impl Notebook {
             .append(true)
             .open(path)?;
         writeln!(file, "{line}")?;
-        Ok(())
+        self.record_change(ChangeKind::Chat, chat, false)
     }
 
     /// A note's title and Markdown body.
@@ -135,7 +180,81 @@ impl Notebook {
         let tmp = path.with_extension("md.tmp");
         std::fs::write(&tmp, format!("# {title}\n\n{}\n", body.trim_end()))?;
         std::fs::rename(tmp, path)?;
+        self.record_change(ChangeKind::Note, id, false)
+    }
+
+    fn changes_path(&self) -> PathBuf {
+        self.dir.join(".maddylab").join(CHANGES_FILE)
+    }
+
+    /// Records one change for `sync`. The timestamp is strictly later than the
+    /// last record's, so a client that echoes the watermark never misses a
+    /// second change made in the same second.
+    pub fn record_change(&self, kind: ChangeKind, id: &str, deleted: bool) -> Result<()> {
+        let ts = unix_secs(SystemTime::now()).max(self.last_change_ts()?.saturating_add(1));
+        let record = ChangeRecord {
+            ts,
+            kind,
+            id: id.to_string(),
+            deleted,
+        };
+        let line = serde_json::to_string(&record).map_err(|e| Error::Invalid(e.to_string()))?;
+        std::fs::create_dir_all(self.dir.join(".maddylab"))?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.changes_path())?;
+        writeln!(file, "{line}")?;
         Ok(())
+    }
+
+    /// One past the newest record: the watermark a client sends with its next
+    /// `sync`. Strictly later than every change recorded so far.
+    pub fn change_watermark(&self) -> Result<u64> {
+        Ok(self.last_change_ts()?.saturating_add(1))
+    }
+
+    /// The timestamp of the newest record, read from the file's tail rather
+    /// than all of it: the log only grows.
+    fn last_change_ts(&self) -> Result<u64> {
+        let mut file = match std::fs::File::open(self.changes_path()) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        // A record is a short line; the last few are enough after a partial read.
+        const TAIL: u64 = 8 * 1024;
+        file.seek(SeekFrom::Start(file.metadata()?.len().saturating_sub(TAIL)))?;
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw)?;
+        Ok(String::from_utf8_lossy(&raw)
+            .lines()
+            .rev()
+            .find_map(|line| serde_json::from_str::<ChangeRecord>(line).ok())
+            .map_or(0, |record| record.ts))
+    }
+
+    /// Changes recorded at or after `since`, oldest first. Records carry
+    /// strictly increasing timestamps, so `>=` never repeats a change for a
+    /// client whose watermark is `change_watermark()`.
+    pub fn changes_since(&self, since: u64, limit: usize) -> Result<Vec<Change>> {
+        let raw = match std::fs::read_to_string(self.changes_path()) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(raw
+            .lines()
+            .filter_map(|line| serde_json::from_str::<ChangeRecord>(line).ok())
+            .filter(|record| record.ts >= since && valid_id(&record.id))
+            .take(limit)
+            .map(|record| Change {
+                ts: record.ts,
+                kind: record.kind,
+                id: record.id,
+                deleted: record.deleted,
+            })
+            .collect())
     }
 }
 
@@ -145,7 +264,7 @@ mod tests {
 
     #[test]
     fn notes_keep_title_and_body_and_ids_stay_in_their_folder() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-notes-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-notes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let nb = Notebook::open_or_create(&dir, "History").unwrap();
         let id = nb.new_item_id("notes", "md");
@@ -166,5 +285,38 @@ mod tests {
         assert!(nb.read_note("missing").is_err());
         nb.delete_item("notes", &id, "md").unwrap();
         assert!(nb.items("notes", "md").unwrap().is_empty());
+    }
+
+    #[test]
+    fn changes_are_ordered_and_a_delete_appears_once() {
+        let dir = std::env::temp_dir().join(format!("maddylab-changes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut nb = Notebook::open_or_create(&dir, "Changes").unwrap();
+        nb.add_text("One", "first").unwrap();
+        nb.add_text("Two", "second").unwrap();
+
+        let all = nb.changes_since(0, 10).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all[0].ts < all[1].ts);
+        assert_eq!(all[0].kind, ChangeKind::Source);
+        assert!(!all[0].deleted);
+        // The watermark is inclusive: asking exactly at a change still sees it,
+        // so a clock that lands on the same second cannot drop it.
+        assert_eq!(nb.changes_since(all[1].ts, 10).unwrap().len(), 1);
+
+        let water = nb.change_watermark().unwrap();
+        assert!(water > all[1].ts);
+        assert!(nb.changes_since(water, 10).unwrap().is_empty());
+
+        let id = nb.sources[0].id.clone();
+        nb.remove_source(&id).unwrap();
+        let deleted = nb.changes_since(water, 10).unwrap();
+        assert_eq!(deleted.len(), 1);
+        assert!(deleted[0].deleted);
+        assert_eq!(deleted[0].id, id);
+        assert_eq!(deleted[0].kind, ChangeKind::Source);
+
+        let after = nb.change_watermark().unwrap();
+        assert!(nb.changes_since(after, 10).unwrap().is_empty());
     }
 }

@@ -7,10 +7,10 @@ import type { AddressInfo } from 'node:net';
 import { crc32 } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 
-const ARTICLE = `<!doctype html><title>Bowerbird Courtship Displays</title>
-<h1>Bowerbird Courtship Displays</h1>
+const ARTICLE = `<!doctype html><title>Riflebird Courtship Displays</title>
+<h1>Riflebird Courtship Displays</h1>
 <h2>Building the bower</h2>
-<p>The Vogelkop bowerbird builds a hut of sticks over a mat of green moss. In front of the hut
+<p>The Vogelkop riflebird builds a hut of sticks over a mat of green moss. In front of the hut
 it lays out its finds in separate piles sorted by color: red fruit, black beetle wings, and blue berries.</p>
 <h2>Choosing a mate</h2>
 <p>Females visit several bowers and judge the arrangement before choosing a male. Males that keep
@@ -19,7 +19,7 @@ their piles tidy and well sorted are chosen more often.</p>`;
 /** A real PDF with a text layer, printed by the browser itself. */
 async function articlePdf(page: Page): Promise<string> {
 	await page.setContent(ARTICLE);
-	const path = join(mkdtempSync(join(tmpdir(), 'bowerbird-pdf-')), 'bowerbird-courtship.pdf');
+	const path = join(mkdtempSync(join(tmpdir(), 'maddylab-pdf-')), 'maddylab-courtship.pdf');
 	await page.pdf({ path });
 	return path;
 }
@@ -32,7 +32,7 @@ async function notebookWithArticle(page: Page) {
 	await page.getByRole('button', { name: 'Create' }).click();
 	await expect(page.getByRole('dialog', { name: 'Add sources' })).toBeVisible();
 	await page.locator('dialog input[type=file]').setInputFiles(pdf);
-	await expect(page.getByRole('complementary', { name: 'Contents' }).getByText('Bowerbird Courtship Displays')).toBeVisible({
+	await expect(page.getByRole('complementary', { name: 'Contents' }).getByText('Riflebird Courtship Displays')).toBeVisible({
 		timeout: 60_000
 	});
 }
@@ -40,16 +40,19 @@ async function notebookWithArticle(page: Page) {
 async function askAndWait(page: Page, question: string) {
 	await page.getByLabel('Question').fill(question);
 	await page.getByLabel('Question').press('Enter');
-	const mark = page.locator('.mark:not(.unverified)').first();
-	await expect(mark).toBeVisible({ timeout: 120_000 });
+	const sources = page.locator('details.sources').first();
+	await expect(sources).toBeVisible({ timeout: 120_000 });
+	await sources.locator('summary').click();
+	const entry = page.locator('.apparatus .entry:not(.unverified)').first();
+	await expect(entry).toBeVisible({ timeout: 120_000 });
 	await expect(page.locator('[aria-busy=true]')).toHaveCount(0, { timeout: 120_000 });
-	return mark;
+	return entry;
 }
 
 test('adds a PDF, asks, and opens a verified citation at its passage', async ({ page }) => {
 	await notebookWithArticle(page);
-	const mark = await askAndWait(page, 'How does the Vogelkop bowerbird arrange its finds?');
-	await mark.click();
+	const entry = await askAndWait(page, 'How does the Vogelkop riflebird arrange its finds?');
+	await entry.click();
 	const highlight = page.locator('.pane .passage mark').first();
 	await expect(highlight).toBeVisible();
 	await expect(highlight).toContainText(/\S/);
@@ -61,20 +64,20 @@ test('adds a PDF, asks, and opens a verified citation at its passage', async ({ 
 
 test('citations work from the keyboard alone', async ({ page }) => {
 	await notebookWithArticle(page);
-	const mark = await askAndWait(page, 'What do females judge before choosing a male?');
-	await mark.focus();
-	await expect(mark).toHaveCSS('outline-style', 'solid');
+	const entry = await askAndWait(page, 'What do females judge before choosing a male?');
+	await entry.focus();
+	await expect(entry).toHaveCSS('outline-style', 'solid');
 	await page.keyboard.press('Enter');
 	const close = page.getByRole('button', { name: 'Close passage' }).last();
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(page.locator('.pane')).toHaveCount(0);
-	await expect(mark).toBeFocused();
+	await expect(entry).toBeFocused();
 });
 
 test('saves an answer as a note whose citations still open their passage', async ({ page }) => {
 	await notebookWithArticle(page);
-	const question = 'How does the Vogelkop bowerbird arrange its finds?';
+	const question = 'How does the Vogelkop riflebird arrange its finds?';
 	await askAndWait(page, question);
 	await page.getByRole('button', { name: 'Save to note' }).click();
 	await expect(page.getByRole('button', { name: 'Saved; open the note' })).toBeVisible();
@@ -102,7 +105,7 @@ test('writes flashcards from the sources and reviews one', async ({ page }) => {
 
 test('a notebook with every source switched off says so instead of answering', async ({ page }) => {
 	await notebookWithArticle(page);
-	await page.getByRole('checkbox', { name: /Use Bowerbird Courtship Displays in answers/ }).uncheck();
+	await page.getByRole('checkbox', { name: /Use Riflebird Courtship Displays in answers/ }).uncheck();
 	await expect(page.getByText('All switched off.')).toBeVisible();
 	await page.getByLabel('Question').fill('What do females judge?');
 	await page.getByLabel('Question').press('Enter');
@@ -118,13 +121,16 @@ test('draws a mind map and asks about one of its topics', async ({ page }) => {
 	await topic.click();
 	await page.getByRole('button', { name: 'Ask about this' }).click();
 	await expect(page.locator('.turn .question').last()).toContainText(title);
-	await expect(page.locator('.mark').first()).toBeVisible({ timeout: 120_000 });
+	const sources = page.locator('details.sources').last();
+	await expect(sources).toBeVisible({ timeout: 120_000 });
+	await sources.locator('summary').click();
+	await expect(page.locator('.apparatus .entry').first()).toBeVisible({ timeout: 120_000 });
 });
 
 test('builds a table from the sources and exports it as CSV', async ({ page }) => {
 	await notebookWithArticle(page);
 	await page.getByRole('complementary', { name: 'Contents' }).getByRole('button', { name: 'Table' }).click();
-	await page.getByLabel('What should the table collect?').fill('finds the bowerbird collects, with their colour');
+	await page.getByLabel('What should the table collect?').fill('finds the riflebird collects, with their colour');
 	await page.getByRole('button', { name: 'Build the table' }).click();
 	const table = page.locator('.pane table');
 	await expect(table).toBeVisible({ timeout: 150_000 });
@@ -306,7 +312,7 @@ test('an open source stays on screen while the notebook checks on background wor
 	});
 	await notebookWithArticle(page);
 	await page.keyboard.press('Escape');
-	await page.getByRole('complementary', { name: 'Contents' }).getByRole('button', { name: /^Bowerbird Courtship Displays, source/ }).click();
+	await page.getByRole('complementary', { name: 'Contents' }).getByRole('button', { name: /^Riflebird Courtship Displays, source/ }).click();
 	const passage = await page.locator('.pane .passage').elementHandle();
 	for (let check = 0; check < 3; check++) await page.waitForResponse(/\/api\/notebooks\/[^/]+$/);
 	expect(await passage?.evaluate((node) => node.isConnected)).toBe(true);
@@ -345,7 +351,7 @@ test('a failed model download reads as the problem it is', async ({ page }) => {
 	await notebookWithArticle(page);
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('complementary', { name: 'Contents' })).toContainText(
-		`${problem} Bowerbird tries again the next time it starts.`
+		`${problem} MaddyLab tries again the next time it starts.`
 	);
 });
 
@@ -357,7 +363,7 @@ test('a notebook folder copied under another name links with its name encoded', 
 });
 
 test("adds the files it can and names each one it can't", async ({ page }) => {
-	const dir = mkdtempSync(join(tmpdir(), 'bowerbird-batch-'));
+	const dir = mkdtempSync(join(tmpdir(), 'maddylab-batch-'));
 	const big = join(dir, 'atlas.pdf');
 	writeFileSync(big, '');
 	truncateSync(big, 200 * 2 ** 20 + 1);
@@ -398,7 +404,7 @@ test('transcribes a recording and plays it from a passage', async ({ page }) => 
 test('keeps the pictures of a web page and shows them beside their captions', async ({ page }) => {
 	await page.setContent('<div style="width:300px;height:200px;background:#2f9a78"></div>');
 	const plate = await page.locator('div').screenshot();
-	const words = 'The Vogelkop bowerbird sorts its finds into piles by color in front of its hut. '.repeat(12);
+	const words = 'The Vogelkop riflebird sorts its finds into piles by color in front of its hut. '.repeat(12);
 	const article = `<!doctype html><html><head><title>Bowers of the Vogelkop</title></head><body><article>
 <h1>Bowers of the Vogelkop</h1><p>${words}</p>
 <figure><img src="/plate.png" width="300" height="200" alt=""><figcaption>A bower with its finds sorted by color</figcaption></figure>

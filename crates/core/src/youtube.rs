@@ -101,7 +101,7 @@ const MAX_PLAYLIST_VIDEOS: usize = 50;
 const FEED_VIDEOS: usize = 15;
 
 /// A playlist's videos, up to 50, from its page. YouTube reshapes that page
-/// now and then; when none of the shapes Bowerbird knows is in it, the
+/// now and then; when none of the shapes MaddyLab knows is in it, the
 /// playlist's feed, which has kept one format for years, gives the first 15.
 pub async fn playlist(list_id: &str) -> Result<Playlist> {
     let http = crate::http::client()
@@ -121,7 +121,7 @@ pub async fn playlist(list_id: &str) -> Result<Playlist> {
     };
     if ids.is_empty() {
         return Err(Error::Invalid(
-            "Bowerbird found no videos in this playlist. If it has some, YouTube has changed its pages and Bowerbird's reader is out of date: add the videos one by one for now.".into(),
+            "MaddyLab found no videos in this playlist. If it has some, YouTube has changed its pages and MaddyLab's reader is out of date: add the videos one by one for now.".into(),
         ));
     }
     Ok(Playlist {
@@ -134,7 +134,7 @@ pub async fn playlist(list_id: &str) -> Result<Playlist> {
 }
 
 const BROWSER_AGENT: &str =
-    "Mozilla/5.0 (compatible; Bowerbird; +https://github.com/jolovicdev/bowerbird)";
+    "Mozilla/5.0 (compatible; MaddyLab; +https://github.com/jolovicdev/bowerbird)";
 
 async fn playlist_page(http: &reqwest::Client, list_id: &str) -> Result<String> {
     let url = format!("https://www.youtube.com/playlist?list={list_id}");
@@ -236,7 +236,7 @@ async fn transcript_as(http: &reqwest::Client, app: &AppClient, id: &str) -> Res
     let status = player.playability_status.unwrap_or_default();
     if status.status != "OK" {
         return Ok(Attempt::Refused(Error::Invalid(format!(
-            "YouTube won't show this video to Bowerbird{}. Only public videos can be added.",
+            "YouTube won't show this video to MaddyLab{}. Only public videos can be added.",
             status
                 .reason
                 .map(|r| format!(" (“{r}”)"))
@@ -247,7 +247,7 @@ async fn transcript_as(http: &reqwest::Client, app: &AppClient, id: &str) -> Res
     let tracks = player.captions.map(|c| c.list).unwrap_or_default();
     let Some(track) = choose_track(&tracks) else {
         return Err(Error::Invalid(
-            "This video has no captions, so there's no text for Bowerbird to read. If you have the audio or video file, drop it in to transcribe it locally.".into(),
+            "This video has no captions, so there's no text for MaddyLab to read. If you have the audio or video file, drop it in to transcribe it locally.".into(),
         ));
     };
     let raw = get(http, &json3_url(&track.base_url)?, app.user_agent).await?;
@@ -257,7 +257,7 @@ async fn transcript_as(http: &reqwest::Client, app: &AppClient, id: &str) -> Res
         )));
     }
     let captions: Json3 = serde_json::from_str(&raw)
-        .map_err(|e| Error::Http(format!("YouTube sent captions Bowerbird can't read: {e}")))?;
+        .map_err(|e| Error::Http(format!("YouTube sent captions MaddyLab can't read: {e}")))?;
     let chapters = chapters(&details.short_description);
     Ok(Attempt::Read(Transcript {
         markdown: transcript::markdown(
@@ -307,7 +307,7 @@ async fn player(http: &reqwest::Client, app: &AppClient, id: &str) -> Result<Pla
     .map_err(youtube_error)?;
     serde_json::from_str(&raw).map_err(|e| {
         Error::Http(format!(
-            "YouTube answered in a way Bowerbird can't read: {e}"
+            "YouTube answered in a way MaddyLab can't read: {e}"
         ))
     })
 }
@@ -683,9 +683,9 @@ mod tests {
     }
 
     fn live() -> bool {
-        let on = std::env::var("BOWERBIRD_LIVE").as_deref() == Ok("1");
+        let on = crate::live_tests();
         if !on {
-            eprintln!("skipped: set BOWERBIRD_LIVE=1 to call YouTube");
+            eprintln!("skipped: set MADDYLAB_LIVE=1 to call YouTube");
         }
         on
     }
@@ -694,7 +694,7 @@ mod tests {
         crate::http::client().timeout(TIMEOUT).build().unwrap()
     }
 
-    /// Calls YouTube, so it runs only with BOWERBIRD_LIVE=1. Each app is
+    /// Calls YouTube, so it runs only with MADDYLAB_LIVE=1. Each app is
     /// tried by itself: while one still gets captions, `transcript` hides
     /// that the other has stopped. An app turned away while another reads is
     /// out of date. All of them turned away means YouTube refuses this
@@ -727,7 +727,7 @@ mod tests {
         assert!(refusals.is_empty(), "YouTube turned away {refusals:?}");
     }
 
-    /// Calls YouTube, so it runs only with BOWERBIRD_LIVE=1. The feed is what
+    /// Calls YouTube, so it runs only with MADDYLAB_LIVE=1. The feed is what
     /// playlists fall back on, so it is checked while the page still works.
     #[tokio::test]
     async fn the_playlist_feed_still_lists_videos() {

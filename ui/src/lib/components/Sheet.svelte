@@ -136,13 +136,16 @@
 		width: 2.25rem;
 		height: 2.25rem;
 		border: 0;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		background: transparent;
 		color: var(--ink-2);
 		cursor: pointer;
+		transition:
+			background-color var(--dur) var(--ease),
+			color var(--dur) var(--ease);
 	}
 	.close:hover {
-		background: var(--page);
+		background: var(--hover);
 		color: var(--ink);
 	}
 	.close svg {
@@ -184,7 +187,7 @@
 			width: auto;
 			max-height: 86dvh;
 			border-left: 0;
-			border-radius: 14px 14px 0 0;
+			border-radius: var(--r-lg) var(--r-lg) 0 0;
 			box-shadow: 0 -1px 0 var(--line);
 			animation-name: rise;
 		}

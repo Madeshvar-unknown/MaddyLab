@@ -1,0 +1,22 @@
+chat_model = "deepseek-chat"
+helper_model = "deepseek-chat"
+thinking = "medium"
+ocr_script = "cyrillic"
+model_server = "http://192.168.1.20:11434"
+
+[[profiles]]
+name = "Fast"
+model = "deepseek-chat"
+thinking = "off"
+
+[[profiles]]
+name = "Deep"
+model = "deepseek-reasoner"
+thinking = "high"
+
+[keys]
+DEEPSEEK_API_KEY = "sk-fixture-00000000000000000000000000000000"
+
+[search]
+backend = "searxng"
+searxng_url = "http://localhost:8888"

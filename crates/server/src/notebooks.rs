@@ -1,28 +1,33 @@
 //! Notebooks: listing, creating, renaming and deleting them, and the view of one with its sources.
 
 use std::io::Seek;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path as UrlPath, Query, State};
+use axum::extract::{Multipart, Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use bowerbird_core::ask;
-use bowerbird_core::export;
-use bowerbird_core::index::Index;
-use bowerbird_core::notebook::{self, ChatStyle, Notebook, SourceKind};
-use bowerbird_core::retrieve::{self, PassageHit};
+use maddylab_core::ask;
+use maddylab_core::export;
+use maddylab_core::index::Index;
+use maddylab_core::notebook::{self, ChangeKind, ChatStyle, Notebook, SourceKind};
+use maddylab_core::retrieve::{self, PassageHit};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
-use crate::chats::read_chat;
+use crate::chats::{ChatSummary, read_chat};
+#[cfg(feature = "local-models")]
 use crate::embedding::start_embedding;
+use crate::jobs::{Failure, Progress};
+use crate::notes::NoteSummary;
+#[cfg(feature = "local-models")]
 use crate::scans::start_reading;
-use crate::speech::{Progress, start_transcriptions};
-use crate::{ApiError, ApiResult, AppState, Body, blocking, notebook_dir, open_notebook};
+#[cfg(feature = "local-models")]
+use crate::speech::start_transcriptions;
+use crate::{ApiError, ApiResult, AppState, Body, blocking, modified, notebook_dir, open_notebook};
 
 /// Lock key for creating notebooks; no slug can contain a slash.
 const LIBRARY_LOCK: &str = "/";
@@ -53,7 +58,7 @@ pub(crate) async fn list_notebooks(
         let entries = match std::fs::read_dir(state.library.as_ref()) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(axum::Json(out)),
-            Err(e) => return Err(bowerbird_core::Error::from(e).into()),
+            Err(e) => return Err(maddylab_core::Error::from(e).into()),
         };
         for entry in entries.flatten() {
             let dir = entry.path();
@@ -129,6 +134,9 @@ pub(crate) struct NotebookView {
     /// Embedding of chunks for search by meaning, while some have no vector.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) embedding: Option<Progress>,
+    /// Background work that stopped with a problem, until it is forgotten.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) failures: Vec<Failure>,
 }
 
 pub(crate) async fn notebook(
@@ -145,6 +153,7 @@ pub(crate) async fn notebook(
         }
     })
     .await?;
+    #[cfg(feature = "local-models")]
     start_transcriptions(&state, &view);
     Ok(Json(view))
 }
@@ -191,12 +200,18 @@ pub(crate) fn notebook_view(state: &AppState, slug: String) -> ApiResult<Noteboo
             scanned,
         });
     }
-    let unembedded = index.vector_count()? < index.chunk_count()?;
-    let embedding = unembedded.then(|| {
-        state
-            .job(&format!("{slug}/embedding"))
-            .unwrap_or(Progress::Waiting)
-    });
+    #[cfg(feature = "local-models")]
+    let embedding = {
+        let unembedded = index.vector_count()? < index.chunk_count()?;
+        unembedded.then(|| {
+            state
+                .job(&format!("{slug}/embedding"))
+                .unwrap_or(Progress::Waiting)
+        })
+    };
+    #[cfg(not(feature = "local-models"))]
+    let embedding = None;
+    let failures = state.job_failures(&slug);
     let view = NotebookView {
         slug,
         title: nb.title,
@@ -205,17 +220,190 @@ pub(crate) fn notebook_view(state: &AppState, slug: String) -> ApiResult<Noteboo
         already: Vec::new(),
         skipped: Vec::new(),
         embedding,
+        failures,
     };
-    start_embedding(state, &view);
-    start_reading(state, &view);
+    #[cfg(feature = "local-models")]
+    {
+        start_embedding(state, &view);
+        start_reading(state, &view);
+    }
     Ok(view)
+}
+
+/// Counts for a client that only needs the shape of a notebook, not its sources.
+#[derive(Serialize)]
+pub(crate) struct NotebookFacts {
+    slug: String,
+    title: String,
+    source_count: usize,
+    chat_count: usize,
+    note_count: usize,
+    /// Unix seconds of the last change to the notebook or anything in it.
+    updated_at: u64,
+}
+
+pub(crate) async fn facts(
+    State(state): State<AppState>,
+    UrlPath(slug): UrlPath<String>,
+) -> ApiResult<Json<NotebookFacts>> {
+    blocking(move || {
+        let dir = notebook_dir(&state.library, &slug)?;
+        let nb = Notebook::open(&dir)?;
+        let chats = nb.items("chats", "jsonl")?;
+        let notes = nb.items("notes", "md")?;
+        let studio = nb.items("studio", "json")?;
+        let updated_at = chats
+            .iter()
+            .chain(&notes)
+            .chain(&studio)
+            .map(|i| i.updated)
+            .fold(modified(&dir.join("notebook.toml")), u64::max);
+        Ok(Json(NotebookFacts {
+            slug,
+            title: nb.title,
+            source_count: nb.sources.len(),
+            chat_count: chats.len(),
+            note_count: notes.len(),
+            updated_at,
+        }))
+    })
+    .await
+}
+
+/// What changed most recently in a notebook, bounded so a small client can poll.
+#[derive(Serialize)]
+pub(crate) struct RecentView {
+    chats: Vec<ChatSummary>,
+    notes: Vec<NoteSummary>,
+}
+
+/// The newest few conversations and notes, without their turns or bodies.
+pub(crate) async fn recent(
+    State(state): State<AppState>,
+    UrlPath(slug): UrlPath<String>,
+) -> ApiResult<Json<RecentView>> {
+    blocking(move || {
+        let nb = open_notebook(&state, &slug)?;
+        let mut chats = Vec::new();
+        for item in nb.items("chats", "jsonl")?.into_iter().take(5) {
+            let turns = read_chat(&nb, &item.id)?;
+            let Some(first) = turns.first() else {
+                continue;
+            };
+            chats.push(ChatSummary {
+                title: first.question.clone(),
+                turns: turns.len(),
+                id: item.id,
+                updated: item.updated,
+            });
+        }
+        let mut notes = Vec::new();
+        for item in nb.items("notes", "md")?.into_iter().take(3) {
+            let (title, _) = nb.read_note(&item.id)?;
+            notes.push(NoteSummary {
+                id: item.id,
+                title,
+                updated: item.updated,
+            });
+        }
+        Ok(Json(RecentView { chats, notes }))
+    })
+    .await
+}
+
+/// How many changes one sync response carries, so a client catching up can
+/// page through instead of receiving an unbounded body.
+const SYNC_LIMIT: usize = 500;
+
+#[derive(Deserialize)]
+pub(crate) struct SyncQuery {
+    /// The `now` of the previous response, or 0 for all recorded history.
+    #[serde(default)]
+    since: u64,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SyncItem {
+    id: String,
+    /// Unix seconds of the change.
+    updated: u64,
+}
+
+#[derive(Serialize, Default)]
+pub(crate) struct SyncChanged {
+    sources: Vec<SyncItem>,
+    chats: Vec<SyncItem>,
+    notes: Vec<SyncItem>,
+    studio: Vec<SyncItem>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SyncDeleted {
+    kind: ChangeKind,
+    id: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SyncView {
+    /// The watermark this request asked from.
+    since: u64,
+    /// The watermark for the next request: later than every change returned,
+    /// so nothing is seen twice and a truncated page leaves the rest for later.
+    now: u64,
+    changed: SyncChanged,
+    deleted: Vec<SyncDeleted>,
+}
+
+/// What changed in a notebook since a client last looked, with deletions.
+/// Read from the append-only change log, so it needs no index sync.
+pub(crate) async fn sync(
+    State(state): State<AppState>,
+    UrlPath(slug): UrlPath<String>,
+    Query(params): Query<SyncQuery>,
+) -> ApiResult<Json<SyncView>> {
+    blocking(move || {
+        let nb = open_notebook(&state, &slug)?;
+        let changes = nb.changes_since(params.since, SYNC_LIMIT)?;
+        let now = match changes.last() {
+            Some(change) => change.ts.saturating_add(1),
+            None => params.since.max(nb.change_watermark()?),
+        };
+        let mut changed = SyncChanged::default();
+        let mut deleted = Vec::new();
+        for change in changes {
+            if change.deleted {
+                deleted.push(SyncDeleted {
+                    kind: change.kind,
+                    id: change.id,
+                });
+                continue;
+            }
+            let item = SyncItem {
+                id: change.id,
+                updated: change.ts,
+            };
+            match change.kind {
+                ChangeKind::Source => changed.sources.push(item),
+                ChangeKind::Chat => changed.chats.push(item),
+                ChangeKind::Note => changed.notes.push(item),
+                ChangeKind::Studio => changed.studio.push(item),
+            }
+        }
+        Ok(Json(SyncView {
+            since: params.since,
+            now,
+            changed,
+            deleted,
+        }))
+    })
+    .await
 }
 
 /// Adds a source and records its letter when it was already there.
 pub(crate) fn add_noting_duplicate(
     nb: &mut Notebook,
     already: &mut Vec<String>,
-    add: impl FnOnce(&mut Notebook) -> bowerbird_core::Result<notebook::Source>,
+    add: impl FnOnce(&mut Notebook) -> maddylab_core::Result<notebook::Source>,
 ) -> ApiResult<()> {
     let before = nb.sources.len();
     let source = add(nb)?;
@@ -286,7 +474,7 @@ pub(crate) async fn delete_notebook(
             .map_or(0, |d| d.as_secs());
         std::fs::create_dir_all(&trash)
             .and_then(|()| std::fs::rename(&dir, trash.join(format!("{slug}-{now}"))))
-            .map_err(bowerbird_core::Error::from)?;
+            .map_err(maddylab_core::Error::from)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -312,17 +500,87 @@ pub(crate) async fn create_notebook(
         }
         let lock = state.lock_for(LIBRARY_LOCK);
         let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let slug = (1..)
-            .map(|n| {
-                if n == 1 {
-                    base.clone()
-                } else {
-                    format!("{base}-{n}")
-                }
-            })
-            .find(|s| !state.library.join(s).exists())
-            .expect("an unused slug exists");
+        let slug = free_slug(&state.library, &base);
         Notebook::open_or_create(&state.library.join(&slug), title)?;
+        notebook_view(&state, slug).map(Json)
+    })
+    .await
+}
+
+/// The first unused folder name for a notebook: `name`, then `name-2`, and so
+/// on. Callers hold the library lock, so two creates can't pick the same one.
+fn free_slug(library: &Path, base: &str) -> String {
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                base.to_string()
+            } else {
+                format!("{base}-{n}")
+            }
+        })
+        .find(|s| !library.join(s).exists())
+        .expect("an unused slug exists")
+}
+
+/// An import is unpacked into a hidden folder inside the library, then moved
+/// into place; this removes the folder again if the import fails.
+struct TempImport(PathBuf);
+
+impl Drop for TempImport {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Restores a notebook ZIP exported by `GET …/export`. The archive is
+/// checked and unpacked by `export::notebook_unzip`, which refuses entries
+/// that would leave the notebook and archives that unpack too large, then
+/// moved into the library under a free slug, so an existing notebook is
+/// never overwritten.
+pub(crate) async fn import_notebook(
+    State(state): State<AppState>,
+    mut form: Multipart,
+) -> ApiResult<Json<NotebookView>> {
+    let bad_upload = |e: axum::extract::multipart::MultipartError| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            return crate::too_large();
+        }
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("The upload broke off: {e}"),
+        )
+    };
+    let mut zip = None;
+    while let Some(field) = form.next_field().await.map_err(bad_upload)? {
+        if field.name() == Some("file") {
+            zip = Some(field.bytes().await.map_err(bad_upload)?.to_vec());
+            break;
+        }
+    }
+    let Some(zip) = zip else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Choose the notebook ZIP file to import.".into(),
+        ));
+    };
+    blocking(move || {
+        let temp = state
+            .library
+            .join(format!(".import-{}", crate::new_token()));
+        let guard = TempImport(temp.clone());
+        let nb = export::notebook_unzip(&zip, &temp, crate::UPLOAD_LIMIT as u64)?;
+        let base = notebook::slug(nb.title.trim());
+        let base = if base.is_empty() {
+            "notebook".to_string()
+        } else {
+            base
+        };
+        drop(nb);
+        let lock = state.lock_for(LIBRARY_LOCK);
+        let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let slug = free_slug(&state.library, &base);
+        std::fs::rename(&temp, state.library.join(&slug)).map_err(maddylab_core::Error::from)?;
+        std::mem::forget(guard);
         notebook_view(&state, slug).map(Json)
     })
     .await
@@ -367,7 +625,7 @@ fn search_notes_and_chats(
     limit: usize,
 ) -> (Vec<NoteHit>, Vec<ChatHit>) {
     let needle = query.trim().to_lowercase();
-    let terms = bowerbird_core::index::query_terms(query);
+    let terms = maddylab_core::index::query_terms(query);
     if needle.is_empty() && terms.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -535,7 +793,7 @@ pub(crate) async fn search_library(
                     chats: Vec::new(),
                 }));
             }
-            Err(e) => return Err(bowerbird_core::Error::from(e).into()),
+            Err(e) => return Err(maddylab_core::Error::from(e).into()),
         };
         let needle = query.to_lowercase();
         let mut notebooks = Vec::new();
@@ -674,20 +932,18 @@ pub(crate) async fn export_notebook(
             .with_file_name(format!("export-{nanos}.tmp"));
         // A notebook unpacked from an export has no cache folder until its index is first opened.
         if let Some(cache) = path.parent() {
-            std::fs::create_dir_all(cache).map_err(bowerbird_core::Error::from)?;
+            std::fs::create_dir_all(cache).map_err(maddylab_core::Error::from)?;
         }
         let mut file = std::fs::File::options()
             .read(true)
             .write(true)
             .create_new(true)
             .open(&path)
-            .map_err(bowerbird_core::Error::from)?;
+            .map_err(maddylab_core::Error::from)?;
         let guard = RemoveOnDrop(path);
         export::notebook_zip(&nb, &mut file)?;
-        let size = file
-            .stream_position()
-            .map_err(bowerbird_core::Error::from)?;
-        file.rewind().map_err(bowerbird_core::Error::from)?;
+        let size = file.stream_position().map_err(maddylab_core::Error::from)?;
+        file.rewind().map_err(maddylab_core::Error::from)?;
         Ok((file, size, guard))
     })
     .await?;

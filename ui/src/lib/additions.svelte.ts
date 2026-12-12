@@ -99,6 +99,14 @@ export class Additions {
 
 	url = (url: string) => this.#run([url], () => api.addUrl(this.#slug(), url));
 
+	gdoc = (doc: { id?: string; url?: string; name: string }) =>
+		this.#run([doc.name], () =>
+			api.addGdoc(this.#slug(), doc.id ? { id: doc.id } : { url: doc.url })
+		);
+
+	image = (image: { image_url: string; page_url: string; title: string; alt?: string; license?: string }) =>
+		this.#run([image.title || 'Picture'], () => api.addImage(this.#slug(), image));
+
 	text = (title: string, text: string) =>
 		this.#run([title || 'Pasted text'], () => api.addText(this.#slug(), title, text));
 }

@@ -83,39 +83,58 @@
 <style>
 	.inline {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 		align-items: center;
 	}
 	input {
 		flex: 1;
-		min-width: 0;
-		padding: calc(0.5rem - var(--cap-lift)) 0.65rem calc(0.5rem + var(--cap-lift));
-		border: 0;
-		border-radius: 4px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		min-width: 12rem;
+		height: var(--control-h);
+		padding: 0 0.75rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
 	}
 	input:focus {
-		outline: 1px solid var(--ink);
-		outline-offset: 0;
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 	.primary {
-		padding: calc(0.45rem - var(--cap-lift)) 1rem calc(0.45rem + var(--cap-lift));
+		min-height: var(--control-h);
+		padding: 0 1rem;
 		border: 1px solid var(--rubric);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		background: var(--rubric);
 		color: var(--on-accent);
 		font-weight: 600;
 		cursor: pointer;
+		box-shadow: var(--shadow-1);
+		transition:
+			background-color var(--dur) var(--ease),
+			border-color var(--dur) var(--ease),
+			transform 90ms var(--ease);
+	}
+	.primary:hover:not(:disabled) {
+		border-color: color-mix(in srgb, var(--rubric) 88%, var(--ink));
+		background: color-mix(in srgb, var(--rubric) 88%, var(--ink));
+	}
+	.primary:active:not(:disabled) {
+		transform: translateY(1px);
 	}
 	.primary:disabled {
 		border-color: var(--line);
 		background: transparent;
 		color: var(--ink-2);
+		box-shadow: none;
 		cursor: default;
 	}
 	.hint {
-		margin: 0.5rem 0 0;
+		margin: 0.6rem 0 0;
 		font-size: var(--t-xs);
 		font-style: italic;
 		color: var(--ink-2);
@@ -125,25 +144,30 @@
 	}
 	code {
 		font-family: var(--mono);
+		font-size: 0.9em;
 	}
 	.problem {
-		margin: 0.5rem 0 0;
+		margin: 0.6rem 0 0;
 		color: var(--danger);
 	}
 	.providers {
+		display: grid;
+		gap: 0.4rem;
 		margin: 1.25rem 0 0;
 		padding: 0;
 		list-style: none;
-		border-bottom: 1px solid var(--line);
 	}
 	.providers li {
-		padding: 0.75rem 0;
-		border-top: 1px solid var(--line);
+		padding: 0.65rem 0.85rem;
+		border: 1px solid var(--line);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
 	}
 	.row {
 		display: flex;
-		gap: 1rem;
-		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 0.35rem 1rem;
+		align-items: center;
 	}
 	.name {
 		font-weight: 600;
@@ -155,7 +179,8 @@
 	}
 	.row-actions {
 		display: flex;
-		gap: 1rem;
+		gap: 1.25rem;
+		align-items: center;
 		margin-left: auto;
 	}
 	.action {
@@ -166,15 +191,18 @@
 		font-size: var(--t-xs);
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover {
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.action.quiet {
 		color: var(--ink-2);
 		font-weight: 400;
 	}
-	.profiles {
-		margin-top: 1.5rem;
-		padding-top: 1.25rem;
-		border-top: 1px solid var(--line);
+	.action.quiet:hover {
+		color: var(--ink);
 	}
 	h3 {
 		margin: 0;
@@ -184,5 +212,10 @@
 	}
 	.profile-add {
 		margin-top: 0.85rem;
+	}
+	@media (max-width: 40rem) {
+		.row-actions {
+			margin-left: 0;
+		}
 	}
 </style>

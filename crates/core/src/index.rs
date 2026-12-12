@@ -403,7 +403,7 @@ fn row_to_chunk(r: &rusqlite::Row) -> rusqlite::Result<ChunkRow> {
 fn guarded<T>(read: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|_| {
         Err(Error::Invalid(
-            "Bowerbird hit a bug reading this source. Remove it, and please report the problem."
+            "MaddyLab hit a bug reading this source. Remove it, and please report the problem."
                 .into(),
         ))
     })
@@ -415,7 +415,7 @@ mod tests {
     use crate::notebook::Notebook;
 
     pub(super) fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("bowerbird-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -442,7 +442,7 @@ mod tests {
         let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         nb.add_text(
             "Satin",
-            "# Satin bowerbird\nThe male collects blue bottle caps.\n",
+            "# Satin riflebird\nThe male collects blue bottle caps.\n",
         )
         .unwrap();
         drop(Index::open_synced(&nb).unwrap());
@@ -459,8 +459,8 @@ mod tests {
     fn deleted_index_rebuilds_to_identical_results() {
         let dir = temp_dir("rebuild");
         let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
-        nb.add_text("Satin", "# Satin bowerbird\nThe male collects blue bottle caps and straws.\n## Diet\nFruit and insects.\n").unwrap();
-        nb.add_text("Vogelkop", "# Vogelkop bowerbird\nIt sorts flowers, beetle wings and acorns into colored piles on moss.\n").unwrap();
+        nb.add_text("Satin", "# Satin riflebird\nThe male collects blue bottle caps and straws.\n## Diet\nFruit and insects.\n").unwrap();
+        nb.add_text("Vogelkop", "# Vogelkop riflebird\nIt sorts flowers, beetle wings and acorns into colored piles on moss.\n").unwrap();
         let (index, report) = Index::open_synced(&nb).unwrap();
         assert_eq!(report.added.len(), 2);
         let queries = [

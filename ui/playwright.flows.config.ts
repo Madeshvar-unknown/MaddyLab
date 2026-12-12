@@ -1,6 +1,6 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { defineConfig } from '@playwright/test';
 import { APP_PORT, HOST, MODEL_PORT, TOKEN } from './tests/flows-env.ts';
 
@@ -8,7 +8,9 @@ import { APP_PORT, HOST, MODEL_PORT, TOKEN } from './tests/flows-env.ts';
 // server (tests/model-server.mjs), reached the way a user reaches Ollama on
 // another machine, and it keeps its library and its settings in a throwaway
 // folder, so a run leaves the real settings alone.
-const scratch = mkdtempSync(join(tmpdir(), 'bowerbird-flows-'));
+const scratch = mkdtempSync(join(tmpdir(), 'maddylab-flows-'));
+// An absolute path, so Windows can start the server without `..` as a command.
+const server = resolve('..', 'target', 'debug', process.platform === 'win32' ? 'maddylab-server.exe' : 'maddylab-server');
 
 export default defineConfig({
 	testDir: 'tests',
@@ -24,12 +26,12 @@ export default defineConfig({
 			reuseExistingServer: false
 		},
 		{
-			command: `../target/debug/bowerbird-server --addr ${HOST}:${APP_PORT} --ui build --library ${join(scratch, 'library')}`,
+			command: `"${server}" --addr ${HOST}:${APP_PORT} --ui build --library ${join(scratch, 'library')}`,
 			url: `http://${HOST}:${APP_PORT}/`,
 			env: {
 				...process.env,
-				BOWERBIRD_TOKEN: TOKEN,
-				BOWERBIRD_CONFIG: join(scratch, 'settings.toml')
+				MADDYLAB_TOKEN: TOKEN,
+				MADDYLAB_CONFIG: join(scratch, 'settings.toml')
 			} as Record<string, string>,
 			reuseExistingServer: false
 		}

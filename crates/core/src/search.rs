@@ -20,6 +20,25 @@ pub enum Backend {
     Exa,
 }
 
+/// A service that finds images. DuckDuckGo needs no key but may refuse
+/// automated searches; the others take a key or, for SearXNG, the user's own
+/// server.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageBackend {
+    Google,
+    Bing,
+    SearXng,
+    #[default]
+    DuckDuckGo,
+}
+
+impl ImageBackend {
+    pub fn is_default(&self) -> bool {
+        matches!(self, ImageBackend::DuckDuckGo)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct SearchSettings {
     #[serde(default)]
@@ -36,6 +55,12 @@ pub const KEYS: [(&str, &str); 3] = [
     ("Exa", "EXA_API_KEY"),
 ];
 
+/// Image services that take a key, as (name, key variable).
+pub const IMAGE_KEYS: [(&str, &str); 2] = [
+    ("Google image search", "GOOGLE_CSE_API_KEY"),
+    ("Bing image search", "BING_IMAGE_API_KEY"),
+];
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Hit {
     pub title: String,
@@ -43,9 +68,29 @@ pub struct Hit {
     pub snippet: String,
 }
 
+/// One image result, normalized across services. Only addresses are returned;
+/// the image bytes are downloaded later, when the reader adds one.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ImageHit {
+    pub title: String,
+    /// The page the image was found on, for attribution.
+    pub page_url: String,
+    pub image_url: String,
+    pub thumbnail_url: String,
+    pub width: u32,
+    pub height: u32,
+    pub source_domain: String,
+    /// The license as the service reports it; never normalized.
+    pub license: Option<String>,
+}
+
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// Results kept from each query.
 pub const PER_QUERY: usize = 6;
+/// The most image results one search returns.
+pub const IMAGE_LIMIT: usize = 25;
+/// The largest metadata answer read from an image service.
+const IMAGE_BYTES_MAX: usize = 5 * 1024 * 1024;
 
 const QUERIES_SYSTEM: &str = "You write web search queries that find good sources for the user's research question.
 Reply with JSON only, in the form {\"queries\": [\"…\", \"…\", \"…\"]}.
@@ -79,7 +124,7 @@ fn client() -> Result<reqwest::Client> {
     crate::http::client()
         .timeout(TIMEOUT)
         .user_agent(concat!(
-            "Mozilla/5.0 (compatible; Bowerbird/",
+            "Mozilla/5.0 (compatible; MaddyLab/",
             env!("CARGO_PKG_VERSION"),
             ")"
         ))
@@ -90,11 +135,6 @@ fn client() -> Result<reqwest::Client> {
 /// Searches with the backend chosen in Settings.
 pub async fn search(settings: &Settings, query: &str) -> Result<Vec<Hit>> {
     let http = client()?;
-    let key = |env: &str, name: &str| {
-        settings
-            .key(env)
-            .ok_or_else(|| Error::Invalid(format!("No API key for {name}. Add one in Settings.")))
-    };
     let hits = match settings.search.backend {
         Backend::DuckDuckGo => duckduckgo(&http, query).await?,
         Backend::SearXng => {
@@ -113,7 +153,7 @@ pub async fn search(settings: &Settings, query: &str) -> Result<Vec<Hit>> {
             parse_searxng(&text(|| http.get(url.clone()), "SearXNG").await?)
         }
         Backend::Brave => {
-            let token = key("BRAVE_SEARCH_API_KEY", "Brave Search")?;
+            let token = api_key(settings, "BRAVE_SEARCH_API_KEY", "Brave Search")?;
             let url = url(
                 "https://api.search.brave.com/res/v1/web/search",
                 &[("q", query)],
@@ -127,7 +167,7 @@ pub async fn search(settings: &Settings, query: &str) -> Result<Vec<Hit>> {
             )
         }
         Backend::Tavily => {
-            let token = key("TAVILY_API_KEY", "Tavily")?;
+            let token = api_key(settings, "TAVILY_API_KEY", "Tavily")?;
             let body = serde_json::json!({ "query": query, "max_results": PER_QUERY });
             parse_tavily(
                 &text(
@@ -143,7 +183,7 @@ pub async fn search(settings: &Settings, query: &str) -> Result<Vec<Hit>> {
             )
         }
         Backend::Exa => {
-            let token = key("EXA_API_KEY", "Exa")?;
+            let token = api_key(settings, "EXA_API_KEY", "Exa")?;
             let body = serde_json::json!({ "query": query, "numResults": PER_QUERY });
             parse_exa(
                 &text(
@@ -162,12 +202,281 @@ pub async fn search(settings: &Settings, query: &str) -> Result<Vec<Hit>> {
     Ok(hits.into_iter().take(PER_QUERY).collect())
 }
 
+fn api_key(settings: &Settings, env: &str, name: &str) -> Result<String> {
+    settings
+        .key(env)
+        .ok_or_else(|| Error::Invalid(format!("No API key for {name}. Add one in Settings.")))
+}
+
+/// Searches for images with the backend chosen in Settings. At most
+/// `IMAGE_LIMIT` results come back; the image bytes are not fetched here.
+pub async fn search_images(
+    settings: &Settings,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<ImageHit>> {
+    let http = client()?;
+    images(&http, settings, query, limit, None).await
+}
+
+/// `base` replaces each service's address, so tests can stub the HTTP layer.
+async fn images(
+    http: &reqwest::Client,
+    settings: &Settings,
+    query: &str,
+    limit: usize,
+    base: Option<&str>,
+) -> Result<Vec<ImageHit>> {
+    let limit = limit.clamp(1, IMAGE_LIMIT);
+    let hits = match settings.image_backend {
+        ImageBackend::Google => {
+            let cx = settings
+                .google_cx
+                .as_deref()
+                .map(str::trim)
+                .filter(|cx| !cx.is_empty())
+                .ok_or_else(|| {
+                    Error::Invalid(
+                        "Add your Google image search engine id (cx) in Settings first.".into(),
+                    )
+                })?;
+            let key = api_key(settings, "GOOGLE_CSE_API_KEY", "Google image search")?;
+            let num = limit.min(10).to_string();
+            let url = url(
+                &endpoint(
+                    base,
+                    "https://customsearch.googleapis.com/customsearch/v1",
+                    "/customsearch/v1",
+                ),
+                &[
+                    ("searchType", "image"),
+                    ("cx", cx),
+                    ("key", &key),
+                    ("q", query),
+                    ("num", &num),
+                ],
+            )?;
+            parse_google_images(
+                &text_within(
+                    || http.get(url.clone()),
+                    "Google image search",
+                    IMAGE_BYTES_MAX,
+                )
+                .await?,
+            )
+        }
+        ImageBackend::Bing => {
+            let key = api_key(settings, "BING_IMAGE_API_KEY", "Bing image search")?;
+            let count = limit.to_string();
+            let url = url(
+                &endpoint(
+                    base,
+                    "https://api.bing.microsoft.com/v7.0/images/search",
+                    "/v7.0/images/search",
+                ),
+                &[("q", query), ("count", &count)],
+            )?;
+            parse_bing_images(
+                &text_within(
+                    || {
+                        http.get(url.clone())
+                            .header("Ocp-Apim-Subscription-Key", &key)
+                    },
+                    "Bing image search",
+                    IMAGE_BYTES_MAX,
+                )
+                .await?,
+            )
+        }
+        ImageBackend::SearXng => {
+            let address = base
+                .map(str::to_string)
+                .or_else(|| settings.search.searxng_url.clone())
+                .filter(|url| !url.trim().is_empty())
+                .ok_or_else(|| {
+                    Error::Invalid("Add your SearXNG address in Settings first.".into())
+                })?;
+            let url = url(
+                &format!("{}/search", address.trim().trim_end_matches('/')),
+                &[("q", query), ("format", "json"), ("categories", "images")],
+            )?;
+            parse_searxng_images(
+                &text_within(|| http.get(url.clone()), "SearXNG", IMAGE_BYTES_MAX).await?,
+            )
+        }
+        ImageBackend::DuckDuckGo => {
+            let landing = endpoint(base, "https://duckduckgo.com/", "/");
+            let results = endpoint(base, "https://duckduckgo.com/i.js", "/i.js");
+            duckduckgo_images(http, query, limit, landing, results).await?
+        }
+    };
+    Ok(hits.into_iter().take(limit).collect())
+}
+
+fn endpoint(base: Option<&str>, real: &str, path: &str) -> String {
+    match base {
+        Some(base) => format!("{}{path}", base.trim_end_matches('/')),
+        None => real.to_string(),
+    }
+}
+
+async fn duckduckgo_images(
+    http: &reqwest::Client,
+    query: &str,
+    limit: usize,
+    landing: String,
+    results: String,
+) -> Result<Vec<ImageHit>> {
+    let landing = url(&landing, &[("q", query)])?;
+    let page = text_within(
+        || http.get(landing.clone()),
+        "DuckDuckGo images",
+        IMAGE_BYTES_MAX,
+    )
+    .await?;
+    if page.contains(DUCKDUCKGO_REFUSAL) {
+        return Err(Error::Http(DUCKDUCKGO_REFUSAL_MESSAGE.into()));
+    }
+    let token = vqd(&page).ok_or_else(|| {
+        Error::Http(
+            "MaddyLab couldn't read DuckDuckGo's image results. Its page may have changed: look for a newer MaddyLab, set up SearXNG, or add a Google or Bing image key in Settings."
+                .into(),
+        )
+    })?;
+    let results = url(
+        &results,
+        &[
+            ("l", "us-en"),
+            ("o", "json"),
+            ("q", query),
+            ("vqd", token),
+            ("f", ",,,"),
+        ],
+    )?;
+    let body = text_within(
+        || http.get(results.clone()),
+        "DuckDuckGo images",
+        IMAGE_BYTES_MAX,
+    )
+    .await?;
+    Ok(parse_duckduckgo_images(&body)
+        .into_iter()
+        .take(limit)
+        .collect())
+}
+
+/// The `vqd` token in DuckDuckGo's page, in any of the quoting its scripts
+/// use around it.
+fn vqd(page: &str) -> Option<&str> {
+    let start = page.find("vqd=")? + "vqd=".len();
+    let rest = page[start..].trim_start_matches(['"', '\'']);
+    let end = rest
+        .find(|c: char| c == '&' || c == '"' || c == '\'' || c.is_whitespace())
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+fn parse_google_images(raw: &str) -> Vec<ImageHit> {
+    json(raw)
+        .get("items")
+        .and_then(|items| items.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let image = item.get("image").unwrap_or(item);
+            normalized(ImageHit {
+                title: field(item, "title"),
+                page_url: field(image, "contextLink"),
+                image_url: field(item, "link"),
+                thumbnail_url: field(image, "thumbnailLink"),
+                width: number(image, "width"),
+                height: number(image, "height"),
+                source_domain: field(item, "displayLink"),
+                license: None,
+            })
+        })
+        .collect()
+}
+
+fn parse_bing_images(raw: &str) -> Vec<ImageHit> {
+    json(raw)
+        .get("value")
+        .and_then(|value| value.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let page_url = field(item, "hostPageUrl");
+            normalized(ImageHit {
+                title: field(item, "name"),
+                source_domain: domain(&page_url),
+                page_url,
+                image_url: field(item, "contentUrl"),
+                thumbnail_url: field(item, "thumbnailUrl"),
+                width: number(item, "width"),
+                height: number(item, "height"),
+                license: None,
+            })
+        })
+        .collect()
+}
+
+fn parse_searxng_images(raw: &str) -> Vec<ImageHit> {
+    json(raw)
+        .get("results")
+        .and_then(|results| results.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            normalized(ImageHit {
+                title: field(item, "title"),
+                page_url: field(item, "url"),
+                image_url: field(item, "img_src"),
+                thumbnail_url: field(item, "thumbnail_src"),
+                width: number(item, "img_width"),
+                height: number(item, "img_height"),
+                source_domain: field(item, "source"),
+                license: item
+                    .get("license")
+                    .and_then(|license| license.as_str())
+                    .map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+fn parse_duckduckgo_images(raw: &str) -> Vec<ImageHit> {
+    json(raw)
+        .get("results")
+        .and_then(|results| results.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            normalized(ImageHit {
+                title: field(item, "title"),
+                page_url: field(item, "url"),
+                image_url: field(item, "image"),
+                thumbnail_url: field(item, "thumbnail"),
+                width: number(item, "width"),
+                height: number(item, "height"),
+                source_domain: field(item, "source"),
+                license: None,
+            })
+        })
+        .collect()
+}
+
 fn url(base: &str, params: &[(&str, &str)]) -> Result<reqwest::Url> {
     reqwest::Url::parse_with_params(base, params)
         .map_err(|e| Error::Invalid(format!("{base} isn't a usable address: {e}")))
 }
 
-async fn text(request: impl Fn() -> reqwest::RequestBuilder, service: &str) -> Result<String> {
+/// Sends a request with retries and maps a refusal to a message that says
+/// what to change. The body is read by the caller, so no service answer is
+/// echoed into an error.
+async fn answer(
+    request: impl Fn() -> reqwest::RequestBuilder,
+    service: &str,
+) -> Result<reqwest::Response> {
     let response = crate::retry::with_retries(
         || request().send(),
         |e: &reqwest::Error| crate::retry::transient_status(e.status().map(|s| s.as_u16())),
@@ -178,7 +487,7 @@ async fn text(request: impl Fn() -> reqwest::RequestBuilder, service: &str) -> R
             format!("{service} took too long to answer.")
         } else {
             format!(
-                "Bowerbird couldn't reach {service}. Check the address and your internet connection."
+                "MaddyLab couldn't reach {service}. Check the address and your internet connection."
             )
         })
     })?;
@@ -189,6 +498,9 @@ async fn text(request: impl Fn() -> reqwest::RequestBuilder, service: &str) -> R
                 "Your SearXNG doesn't allow JSON results. Add json under search: formats in its settings.yml."
                     .into(),
             ));
+        }
+        401 | 403 if service.starts_with("DuckDuckGo") => {
+            return Err(Error::Http(DUCKDUCKGO_REFUSAL_MESSAGE.into()));
         }
         401 | 403 => {
             return Err(Error::Http(format!(
@@ -207,20 +519,90 @@ async fn text(request: impl Fn() -> reqwest::RequestBuilder, service: &str) -> R
         }
         _ => {}
     }
-    response
+    Ok(response)
+}
+
+async fn text(request: impl Fn() -> reqwest::RequestBuilder, service: &str) -> Result<String> {
+    answer(request, service)
+        .await?
         .text()
         .await
         .map_err(|e| Error::Http(format!("{service} broke off its answer: {e}")))
 }
 
+/// Reads a service's answer, refusing one larger than `max` before parsing.
+async fn text_within(
+    request: impl Fn() -> reqwest::RequestBuilder,
+    service: &str,
+    max: usize,
+) -> Result<String> {
+    let mut response = answer(request, service).await?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| Error::Http(format!("{service} broke off its answer: {e}")))?
+    {
+        if body.len() + chunk.len() > max {
+            return Err(Error::Http(format!(
+                "{service} answered with more than {} MB of results.",
+                max / (1024 * 1024)
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| Error::Http(format!("{service}'s answer wasn't readable.")))
+}
+
+fn field(item: &serde_json::Value, key: &str) -> String {
+    item.get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+fn number(item: &serde_json::Value, key: &str) -> u32 {
+    item.get(key)
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        .unwrap_or(0)
+        .min(u64::from(u32::MAX)) as u32
+}
+
+fn domain(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// Fills what a service left out and drops a result with no usable image
+/// address, so every backend hands back the same shape.
+fn normalized(mut hit: ImageHit) -> Option<ImageHit> {
+    if !hit.image_url.starts_with("http") {
+        return None;
+    }
+    if !hit.page_url.starts_with("http") {
+        hit.page_url = hit.image_url.clone();
+    }
+    if !hit.thumbnail_url.starts_with("http") {
+        hit.thumbnail_url = hit.image_url.clone();
+    }
+    if hit.source_domain.is_empty() {
+        hit.source_domain = domain(&hit.page_url);
+    }
+    hit.title = hit.title.trim().to_string();
+    hit.license = hit
+        .license
+        .map(|license| license.trim().to_string())
+        .filter(|license| !license.is_empty());
+    Some(hit)
+}
+
 fn hits(value: Option<&serde_json::Value>, title: &str, url: &str, snippet: &str) -> Vec<Hit> {
-    let field = |item: &serde_json::Value, key: &str| {
-        item.get(key)
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    };
     value
         .and_then(|v| v.as_array())
         .into_iter()
@@ -264,7 +646,7 @@ type PageReader = fn(&str) -> Option<Vec<Hit>>;
 
 /// DuckDuckGo's two pages of plain results, each with the function that
 /// reads it. They are laid out differently and change at different times,
-/// so the second is read when the first has no results Bowerbird can find.
+/// so the second is read when the first has no results MaddyLab can find.
 const DUCKDUCKGO_PAGES: [(&str, PageReader); 2] = [
     ("https://html.duckduckgo.com/html/", parse_duckduckgo),
     ("https://lite.duckduckgo.com/lite/", parse_duckduckgo_lite),
@@ -272,6 +654,7 @@ const DUCKDUCKGO_PAGES: [(&str, PageReader); 2] = [
 
 /// What DuckDuckGo's page for a search it won't run has all over it.
 const DUCKDUCKGO_REFUSAL: &str = "anomaly-modal";
+const DUCKDUCKGO_REFUSAL_MESSAGE: &str = "DuckDuckGo is refusing automated searches right now. Set up SearXNG or add a search API key in Settings.";
 
 async fn duckduckgo(http: &reqwest::Client, query: &str) -> Result<Vec<Hit>> {
     for (address, parse) in DUCKDUCKGO_PAGES {
@@ -282,19 +665,16 @@ async fn duckduckgo(http: &reqwest::Client, query: &str) -> Result<Vec<Hit>> {
         }
         // A refusal covers both pages, and asking again only extends it.
         if page.contains(DUCKDUCKGO_REFUSAL) {
-            return Err(Error::Http(
-                "DuckDuckGo is refusing automated searches right now. Set up SearXNG or add a search API key in Settings."
-                    .into(),
-            ));
+            return Err(Error::Http(DUCKDUCKGO_REFUSAL_MESSAGE.into()));
         }
     }
     Err(Error::Http(
-        "Bowerbird couldn't read DuckDuckGo's results. Its pages may have changed: look for a newer Bowerbird, or set up SearXNG or add a search API key in Settings."
+        "MaddyLab couldn't read DuckDuckGo's results. Its pages may have changed: look for a newer MaddyLab, or set up SearXNG or add a search API key in Settings."
             .into(),
     ))
 }
 
-/// Results from DuckDuckGo's HTML page; None when Bowerbird finds none in it.
+/// Results from DuckDuckGo's HTML page; None when MaddyLab finds none in it.
 fn parse_duckduckgo(page: &str) -> Option<Vec<Hit>> {
     let hits: Vec<Hit> = page
         .split("class=\"result__a\"")
@@ -484,13 +864,13 @@ mod tests {
         assert!(parse_duckduckgo_lite(r#"<a href="/x">No results here</a>"#).is_none());
     }
 
-    /// Calls DuckDuckGo, so it runs only with BOWERBIRD_LIVE=1. Each page is
+    /// Calls DuckDuckGo, so it runs only with MADDYLAB_LIVE=1. Each page is
     /// read by itself: while one still gives results, a search hides that
     /// the other has changed.
     #[tokio::test]
     async fn each_duckduckgo_page_still_gives_results() {
-        if std::env::var("BOWERBIRD_LIVE").as_deref() != Ok("1") {
-            eprintln!("skipped: set BOWERBIRD_LIVE=1 to call DuckDuckGo");
+        if !crate::live_tests() {
+            eprintln!("skipped: set MADDYLAB_LIVE=1 to call DuckDuckGo");
             return;
         }
         let http = client().unwrap();
@@ -537,6 +917,231 @@ mod tests {
         let exa = r#"{"results": [{"url": "https://e.org", "title": "E"}]}"#;
         assert_eq!(parse_exa(exa)[0].title, "E");
         assert!(parse_searxng("not json").is_empty());
+    }
+
+    /// A server on a free loopback port answering every request with `body`.
+    async fn serve(body: String) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let mut request = [0; 4096];
+                    let _ = stream.read(&mut request).await;
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(body.as_bytes()).await;
+                });
+            }
+        });
+        base
+    }
+
+    /// DuckDuckGo's landing page and `i.js` answer from one stub, chosen by
+    /// the request path.
+    async fn serve_duckduckgo(landing: &'static str, results: &'static str) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut request = [0; 4096];
+                    let read = stream.read(&mut request).await.unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..read]);
+                    let body = if request.contains("/i.js?") {
+                        results
+                    } else {
+                        landing
+                    };
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(body.as_bytes()).await;
+                });
+            }
+        });
+        base
+    }
+
+    fn image_settings(backend: ImageBackend) -> Settings {
+        Settings {
+            image_backend: backend,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn each_image_service_normalizes_its_results() {
+        let http = client().unwrap();
+
+        let google = serve(
+            r#"{"items":[{"title":" Satin Riflebird ","link":"https://img.example/bird.jpg","displayLink":"example.org","image":{"contextLink":"https://example.org/birds","thumbnailLink":"https://img.example/thumb.jpg","width":1200,"height":800}}]}"#
+                .into(),
+        )
+        .await;
+        let mut settings = image_settings(ImageBackend::Google);
+        settings.google_cx = Some("cx-123".into());
+        settings
+            .keys
+            .insert("GOOGLE_CSE_API_KEY".into(), "secret".into());
+        let hits = images(&http, &settings, "riflebird", 5, Some(&google))
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Satin Riflebird");
+        assert_eq!(hits[0].page_url, "https://example.org/birds");
+        assert_eq!(hits[0].image_url, "https://img.example/bird.jpg");
+        assert_eq!(hits[0].thumbnail_url, "https://img.example/thumb.jpg");
+        assert_eq!((hits[0].width, hits[0].height), (1200, 800));
+        assert_eq!(hits[0].source_domain, "example.org");
+
+        let bing = serve(
+            r#"{"value":[{"name":"Regent Riflebird","contentUrl":"https://img.example/regent.jpg","thumbnailUrl":"https://img.example/regent-thumb.jpg","hostPageUrl":"https://birds.example/regent","width":"800","height":"600"}]}"#
+                .into(),
+        )
+        .await;
+        let mut settings = image_settings(ImageBackend::Bing);
+        settings
+            .keys
+            .insert("BING_IMAGE_API_KEY".into(), "secret".into());
+        let hits = images(&http, &settings, "regent", 5, Some(&bing))
+            .await
+            .unwrap();
+        assert_eq!(hits[0].image_url, "https://img.example/regent.jpg");
+        assert_eq!(hits[0].source_domain, "birds.example");
+        assert_eq!((hits[0].width, hits[0].height), (800, 600));
+
+        let searxng = serve(
+            r#"{"results":[{"title":"Riflebird nest","url":"https://birds.example/nest","img_src":"https://img.example/nest.jpg","thumbnail_src":"https://img.example/nest-thumb.jpg","img_width":640,"img_height":480,"source":"birds.example","license":"CC BY 4.0"}]}"#
+                .into(),
+        )
+        .await;
+        let settings = image_settings(ImageBackend::SearXng);
+        let hits = images(&http, &settings, "nest", 5, Some(&searxng))
+            .await
+            .unwrap();
+        assert_eq!(hits[0].license.as_deref(), Some("CC BY 4.0"));
+        assert_eq!(hits[0].page_url, "https://birds.example/nest");
+
+        let base = serve_duckduckgo(
+            r#"<script>vqd="4-1234567890"</script>"#,
+            r#"{"results":[{"title":"Satin riflebird","url":"https://birds.example/satin","image":"https://img.example/satin.jpg","thumbnail":"https://img.example/satin-thumb.jpg","width":1024,"height":768,"source":"birds.example"}]}"#,
+        )
+        .await;
+        let hits = images(
+            &http,
+            &image_settings(ImageBackend::DuckDuckGo),
+            "satin",
+            5,
+            Some(&base),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits[0].image_url, "https://img.example/satin.jpg");
+        assert_eq!(hits[0].thumbnail_url, "https://img.example/satin-thumb.jpg");
+        assert_eq!(hits[0].source_domain, "birds.example");
+        assert_eq!((hits[0].width, hits[0].height), (1024, 768));
+    }
+
+    #[test]
+    fn duckduckgo_image_tokens_are_read_in_each_quoting() {
+        assert_eq!(vqd(r#"<script>vqd="4-abc"</script>"#), Some("4-abc"));
+        assert_eq!(vqd("<script>vqd='4-abc'</script>"), Some("4-abc"));
+        assert_eq!(vqd("https://x/?vqd=4-abc&f=,,,"), Some("4-abc"));
+        assert_eq!(vqd("no token here"), None);
+    }
+
+    #[tokio::test]
+    async fn image_search_names_the_setting_that_is_missing() {
+        let http = client().unwrap();
+        let settings = Settings {
+            image_backend: ImageBackend::Google,
+            google_cx: Some("cx-123".into()),
+            ..Default::default()
+        };
+        let error = images(&http, &settings, "birds", 5, Some("http://127.0.0.1:9"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("No API key for Google image search"),
+            "{error}"
+        );
+
+        let settings = Settings {
+            image_backend: ImageBackend::Bing,
+            ..Default::default()
+        };
+        let error = images(&http, &settings, "birds", 5, Some("http://127.0.0.1:9"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("No API key for Bing image search"),
+            "{error}"
+        );
+
+        let settings = Settings {
+            image_backend: ImageBackend::SearXng,
+            ..Default::default()
+        };
+        let error = images(&http, &settings, "birds", 5, None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("SearXNG address"), "{error}");
+
+        let settings = Settings {
+            image_backend: ImageBackend::Google,
+            ..Default::default()
+        };
+        let error = images(&http, &settings, "birds", 5, None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("engine id (cx)"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_image_search_stops_at_the_cap_and_at_5_mb() {
+        let items: Vec<serde_json::Value> = (0..30)
+            .map(|i| {
+                serde_json::json!({
+                    "title": format!("Bird {i}"),
+                    "url": format!("https://birds.example/{i}"),
+                    "img_src": format!("https://img.example/{i}.jpg"),
+                })
+            })
+            .collect();
+        let base = serve(serde_json::json!({ "results": items }).to_string()).await;
+        let hits = images(
+            &client().unwrap(),
+            &image_settings(ImageBackend::SearXng),
+            "birds",
+            100,
+            Some(&base),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.len(), IMAGE_LIMIT);
+
+        let large = "x".repeat(32);
+        let base = serve(large).await;
+        let http = client().unwrap();
+        let url = format!("{base}/");
+        let error = text_within(|| http.get(url.clone()), "Test service", 16)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("MB of results"), "{error}");
     }
 
     #[test]

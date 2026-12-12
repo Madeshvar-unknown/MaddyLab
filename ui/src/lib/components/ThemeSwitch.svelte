@@ -29,25 +29,35 @@
 <style>
 	fieldset {
 		display: inline-flex;
-		gap: 0.75rem;
+		gap: 2px;
 		margin: 0;
-		padding: 0;
-		border: 0;
+		padding: 3px;
+		border: 1px solid var(--line);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
 	}
 	label {
+		padding: 0.22rem 0.55rem;
+		border-radius: 4px;
 		font-size: var(--t-xs);
 		font-style: italic;
 		color: var(--ink-2);
 		cursor: pointer;
+		transition:
+			background-color var(--dur) var(--ease),
+			color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
+	}
+	label:hover {
+		color: var(--ink);
 	}
 	label.on {
+		background: var(--raised);
 		color: var(--ink);
-		text-decoration: underline;
-		text-decoration-color: var(--rubric);
-		text-underline-offset: 0.25em;
+		box-shadow: var(--shadow-1);
 	}
 	label:has(:focus-visible) {
 		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+		outline-offset: 1px;
 	}
 </style>

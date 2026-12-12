@@ -12,7 +12,7 @@ const WRITER = 'stand-in-writer:1b';
 const THINKER = 'stand-in-thinker:1b';
 
 const BOWERS =
-	'The satin bowerbird decorates its bower with ultramarine bottle caps, feathers and berries. Females inspect several bowers before they choose a mate.';
+	'The satin riflebird decorates its bower with ultramarine bottle caps, feathers and berries. Females inspect several bowers before they choose a mate.';
 const PEACE =
 	'The Peace of Westphalia was signed in 1648 in Münster and Osnabrück. It ended the Thirty Years War in the Holy Roman Empire.';
 
@@ -31,7 +31,7 @@ test.beforeEach(async ({ request }) => {
 /** Makes a notebook with two short sources, and any more given, and returns its slug. */
 async function notebook(request: APIRequestContext, name: string, more: Record<string, string> = {}): Promise<string> {
 	const made = await (await request.post('/api/notebooks', { headers: auth, data: { title: `${name} ${Date.now()}` } })).json();
-	for (const [title, text] of Object.entries({ Bowerbirds: BOWERS, Westphalia: PEACE, ...more })) {
+	for (const [title, text] of Object.entries({ Riflebirds: BOWERS, Westphalia: PEACE, ...more })) {
 		const added = await request.post(`/api/notebooks/${made.slug}/sources/text`, { headers: auth, data: { title, text } });
 		expect(added.ok()).toBeTruthy();
 	}
@@ -46,7 +46,10 @@ async function open(page: Page, slug: string) {
 async function ask(page: Page, question: string) {
 	await page.getByLabel('Question').fill(question);
 	await page.getByLabel('Question').press('Enter');
-	await expect(page.locator('.mark:not(.unverified)').first()).toBeVisible();
+	const sources = page.locator('details.sources').last();
+	await expect(sources).toBeVisible();
+	await sources.locator('summary').click();
+	await expect(page.locator('.apparatus .entry:not(.unverified)').first()).toBeVisible();
 	await expect(page.locator('[aria-busy=true]')).toHaveCount(0);
 }
 
@@ -64,7 +67,7 @@ test('search in a notebook finds a word, opens its passage with the word marked,
 
 	await field.fill('ultramarine');
 	const hit = page.locator('.results .hit').first();
-	await expect(hit).toContainText('Bowerbirds');
+	await expect(hit).toContainText('Riflebirds');
 	await hit.click();
 	await expect(page.locator('mark', { hasText: 'ultramarine' })).toBeVisible();
 
@@ -91,25 +94,49 @@ test('search across the library finds a passage in another notebook and opens it
 test('a conversation exports as Markdown with its citation, and a notebook as BibTeX and as a ZIP', async ({ page, request }) => {
 	const slug = await notebook(request, 'Export');
 	await open(page, slug);
-	await ask(page, 'What does the bowerbird collect?');
+	await ask(page, 'What does the riflebird collect?');
 
 	const [chat] = await Promise.all([
 		page.waitForEvent('download'),
 		page.getByRole('button', { name: 'Export Markdown' }).click()
 	]);
 	const markdown = await readFile(await chat.path(), 'utf8');
-	expect(markdown).toContain('## 1. What does the bowerbird collect?');
-	expect(markdown).toContain('[^1]: **[A] Bowerbirds** — "The satin bowerbird decorates its bower"');
+	expect(markdown).toContain('## 1. What does the riflebird collect?');
+	expect(markdown).toContain('[^1]: **[A] Riflebirds** — "The satin riflebird decorates its bower"');
 
 	await page.getByRole('button', { name: 'Export', exact: true }).click();
 	const [bibtex] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'BibTeX' }).click()]);
 	expect(bibtex.suggestedFilename()).toBe(`${slug}.bib`);
-	expect(await readFile(await bibtex.path(), 'utf8')).toContain('title = {Bowerbirds}');
+	expect(await readFile(await bibtex.path(), 'utf8')).toContain('title = {Riflebirds}');
 
 	await page.getByRole('button', { name: 'Export', exact: true }).click();
 	const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'ZIP' }).click()]);
 	expect(zip.suggestedFilename()).toBe(`${slug}.zip`);
 	expect((await readFile(await zip.path())).subarray(0, 2).toString()).toBe('PK');
+});
+
+test('a new notebook takes pasted text and answers from it with a checked citation', async ({ page }) => {
+	await page.goto(`/#token=${TOKEN}`);
+	await page.getByRole('button', { name: 'New notebook' }).click();
+	await page.getByLabel('Notebook name').fill(`Pasted ${Date.now()}`);
+	await page.getByRole('button', { name: 'Create' }).click();
+
+	// Paste text, as a reader does, through the dialog that opens on create.
+	const dialog = page.getByRole('dialog', { name: 'Add sources' });
+	await dialog.getByText('Paste text').click();
+	await dialog.getByLabel('Title').fill('The Peace of Westphalia');
+	await dialog.getByRole('textbox', { name: 'Text' }).fill(PEACE);
+	await dialog.getByRole('button', { name: 'Add text' }).click();
+	await expect(dialog).toBeHidden();
+
+	const contents = page.getByRole('complementary', { name: 'Contents' });
+	await expect(contents.getByRole('button', { name: /^The Peace of Westphalia, source/ })).toBeVisible();
+
+	await ask(page, 'Where was the peace signed?');
+	const entry = page.locator('.apparatus .entry:not(.unverified)').first();
+	await expect(entry).toContainText(/\S/);
+	await entry.click();
+	await expect(page.locator('.pane .passage mark').first()).toBeVisible();
 });
 
 test('the model list in Settings comes from the chosen server, narrows as you type, and fills the field', async ({ page }) => {
@@ -160,7 +187,10 @@ test('a saved profile carries its model and its thinking into a question', async
 	await page.getByLabel('Question').press('Enter');
 	await page.getByRole('button', { name: 'Show thinking' }).click();
 	await expect(page.getByRole('region', { name: "The model's thinking" })).toContainText('first passage');
-	await expect(page.locator('.mark:not(.unverified)').first()).toBeVisible();
+	const sources = page.locator('details.sources').last();
+	await expect(sources).toBeVisible();
+	await sources.locator('summary').click();
+	await expect(page.locator('.apparatus .entry:not(.unverified)').first()).toBeVisible();
 	const question = (await asked(request)).find((q) => q.question.startsWith('What ended'));
 	expect(question).toMatchObject({ model: THINKER, effort: 'low' });
 });
@@ -218,6 +248,134 @@ test('a report whose connection drops says so instead of writing on forever', as
 	await expect(draft.locator('[aria-busy=true]')).toHaveCount(0);
 });
 
+test('a Google Doc found in Drive is listed, marked when it is already a source, and added', async ({ page, request }) => {
+	const slug = await notebook(request, 'Docs');
+	await open(page, slug);
+	const current = await (await request.get(`/api/notebooks/${slug}`, { headers: auth })).json();
+	const ID = '1AbC_dEf-GhI234567890abcdefghijklmnopqrst';
+	const other = '1ZzY_xWv-UtS987654321zyxwvutsrqponmlkji';
+	let searched = '';
+	const added: { id?: string; url?: string }[] = [];
+	await page.route('**/sources/gdoc*', (route) => {
+		const req = route.request();
+		const url = new URL(req.url());
+		if (req.method() === 'POST') {
+			added.push(req.postDataJSON());
+			return route.fulfill({ json: current });
+		}
+		searched = url.searchParams.get('q') ?? '';
+		return route.fulfill({
+			json: {
+				docs: [
+					{ id: ID, name: 'Birds of Europe', modified_time: '2026-01-02T03:04:05Z', url: `https://docs.google.com/document/d/${ID}/edit`, already: null },
+					{ id: other, name: 'Birds of Asia', modified_time: null, url: `https://docs.google.com/document/d/${other}/edit`, already: 'A' }
+				]
+			}
+		});
+	});
+
+	const dialog = page.getByRole('dialog', { name: 'Add sources' });
+	await page.getByRole('complementary', { name: 'Contents' }).getByRole('button', { name: 'Add sources' }).click();
+	await dialog.getByText('Add from Google Docs').click();
+	await dialog.getByLabel('Search your Docs').fill(' birds ');
+	// Typing settles into one search, not one per letter.
+	await expect(dialog.getByText('Birds of Europe')).toBeVisible();
+	await expect(dialog.getByText(/^Modified /)).toBeVisible();
+	expect(searched).toBe('birds');
+	await expect(dialog.getByText('already source A')).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'In notebook' })).toBeDisabled();
+
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(dialog.getByText('Added')).toBeVisible();
+	expect(added).toEqual([{ id: ID }]);
+
+	// A link pasted instead of searched adds and closes, as the other tabs do.
+	await dialog.getByLabel('Or paste a Google Docs link').fill(`https://docs.google.com/document/d/${ID}/edit`);
+	await dialog.getByRole('button', { name: 'Add Doc' }).click();
+	await expect(dialog).toBeHidden();
+	expect(added[1]).toEqual({ url: `https://docs.google.com/document/d/${ID}/edit` });
+});
+
+test('image search is debounced, filters licenses and adds every selected image before closing', async ({ page, request }) => {
+	const slug = await notebook(request, 'Images');
+	await open(page, slug);
+	const current = await (await request.get(`/api/notebooks/${slug}`, { headers: auth })).json();
+	const hits = [
+		{ title: 'Riflebird', page_url: 'https://birds.example/riflebird', image_url: 'https://images.example/riflebird.jpg', thumbnail_url: 'https://thumbs.example/riflebird.jpg', width: 640, height: 480, source_domain: 'birds.example', license: 'CC BY', already: null },
+		{ title: 'Satin bower', page_url: 'https://birds.example/satin', image_url: 'https://images.example/satin.jpg', thumbnail_url: 'https://thumbs.example/satin.jpg', width: 800, height: 600, source_domain: 'birds.example', license: null, already: null }
+	];
+	const searches: string[] = [];
+	const added: Record<string, unknown>[] = [];
+	await page.route(`**/api/notebooks/${slug}/images/search*`, (route) => {
+		const url = new URL(route.request().url());
+		const license = url.searchParams.get('license') ?? '';
+		searches.push(`${url.searchParams.get('q')}|${license}`);
+		return route.fulfill({ json: { images: license ? hits.filter((hit) => hit.license === license) : hits } });
+	});
+	await page.route(`**/api/notebooks/${slug}/images`, async (route) => {
+		added.push(route.request().postDataJSON());
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		return route.fulfill({ json: current });
+	});
+
+	const dialog = page.getByRole('dialog', { name: 'Add sources' });
+	await page.getByRole('complementary', { name: 'Contents' }).getByRole('button', { name: 'Add sources' }).click();
+	await dialog.getByText('Images', { exact: true }).click();
+	const query = dialog.getByLabel('Find images');
+	await query.fill('bird');
+	await query.fill('riflebird');
+	await expect(dialog.getByText('Riflebird', { exact: true })).toBeVisible();
+	await expect.poll(() => searches).toEqual(['riflebird|']);
+	await expect(dialog.locator('.image-frame img').first()).toHaveAttribute('loading', 'lazy');
+	await expect(dialog.getByText('Source: https://birds.example/riflebird')).toBeVisible();
+
+	await dialog.getByLabel('License').selectOption('CC BY');
+	await expect.poll(() => searches).toEqual(['riflebird|', 'riflebird|CC BY']);
+	await expect(dialog.getByLabel('Select Satin bower')).toHaveCount(0);
+	await dialog.getByLabel('Select Riflebird').check();
+	await dialog.getByLabel('License').selectOption('');
+	await expect.poll(() => searches).toEqual(['riflebird|', 'riflebird|CC BY', 'riflebird|']);
+	await dialog.getByLabel('Select Riflebird').check();
+	await dialog.getByLabel('Select Satin bower').check();
+	const add = dialog.getByRole('button', { name: 'Add 2 images' });
+	await add.click();
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByText('Adding…').first()).toBeVisible();
+	await expect(dialog).toBeHidden();
+	expect(added).toHaveLength(2);
+	expect(added[0]).toMatchObject({ image_url: hits[0].image_url, page_url: hits[0].page_url, title: hits[0].title, license: 'CC BY' });
+	expect(added[1]).toMatchObject({ image_url: hits[1].image_url, page_url: hits[1].page_url, title: hits[1].title });
+});
+
+test('Settings connects Google Drive, names the account, and disconnects', async ({ page, request }) => {
+	const settings = await (await request.get('/api/settings', { headers: auth })).json();
+	let connected = false;
+	await page.route('**/api/settings', (route) => {
+		if (route.request().method() !== 'GET') return route.continue();
+		return route.fulfill({
+			json: { ...settings, google: connected ? { connected: true, account: 'reader@example.org', expires_at: 1000 } : null }
+		});
+	});
+	await page.route('**/api/settings/google/start', (route) => {
+		connected = true;
+		return route.fulfill({ json: { url: 'about:blank' } });
+	});
+	await page.route('**/api/settings/google/disconnect', (route) => {
+		connected = false;
+		return route.fulfill({ json: { ...settings, google: null } });
+	});
+
+	await page.goto(`/settings#token=${TOKEN}`);
+	const drive = page.locator('section', { has: page.getByRole('heading', { name: 'Google Drive' }) });
+	await expect(drive.getByText('Not connected')).toBeVisible();
+	await drive.getByRole('button', { name: 'Connect' }).click();
+	await expect(drive.locator('.status')).toContainText('Connected as reader@example.org');
+	await expect(page.getByRole('status').filter({ hasText: 'Connected as reader@example.org.' })).toBeVisible();
+
+	await drive.getByRole('button', { name: 'Disconnect' }).click();
+	await expect(drive.getByText('Not connected')).toBeVisible();
+});
+
 test('two study sets written at once each keep their own progress', async ({ page, request }) => {
 	await open(page, await notebook(request, 'Studio'));
 	await page.route('**/studio/stream', async (route) => {
@@ -243,4 +401,117 @@ test('two study sets written at once each keep their own progress', async ({ pag
 	expect(seconds[0] - seconds[1]).toBeGreaterThanOrEqual(1);
 	// The two streams are still waiting to be answered; they end with the test.
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a saved conversation is sent by email with a format, and errors stay inline', async ({ page, request }) => {
+	await open(page, await notebook(request, 'Email'));
+	await ask(page, 'What does the riflebird collect?');
+
+	const sent: { to: string; format: string }[] = [];
+	let fail = false;
+	await page.route('**/chats/*/email', async (route) => {
+		sent.push(route.request().postDataJSON());
+		if (fail) {
+			return route.fulfill({ status: 400, json: { error: 'Configure email in Settings first.' } });
+		}
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await route.fulfill({ json: { sent: true } });
+	});
+
+	await page.getByRole('button', { name: 'Send by email' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Send by email' });
+	await expect(dialog).toBeVisible();
+	const recipient = dialog.getByLabel('Recipient');
+	await expect(recipient).toBeFocused();
+
+	await recipient.fill('reader@example.org');
+	await dialog.getByRole('group', { name: 'Format' }).getByText('HTML', { exact: true }).click();
+	const send = dialog.getByRole('button', { name: 'Send by email' });
+	await send.click();
+	await expect(dialog.getByRole('button', { name: 'Sending…' })).toBeDisabled();
+	await expect(dialog.getByRole('status')).toContainText('Sent');
+	await expect(recipient).toHaveValue('');
+	expect(sent).toEqual([{ to: 'reader@example.org', format: 'html' }]);
+
+	// A refused send shows the server's message and leaves the form usable.
+	fail = true;
+	await recipient.fill('reader@example.org');
+	await send.click();
+	await expect(dialog.getByRole('alert')).toContainText('Configure email in Settings');
+	await expect(send).toBeEnabled();
+	await expect(recipient).toHaveValue('reader@example.org');
+});
+
+test('a digest is turned on for one mailbox and turned off again', async ({ page, request }) => {
+	// The digest needs a server to send through; no message goes out here.
+	const saved = await request.put('/api/settings', {
+		headers: auth,
+		data: {
+			email: { host: '127.0.0.1', port: 1025, security: 'none', from: 'maddylab@example.org' },
+			digest: { to: '' }
+		}
+	});
+	expect(saved.ok()).toBeTruthy();
+
+	await page.goto(`/settings#token=${TOKEN}`);
+	const digest = page.locator('#digest');
+	const recipient = digest.getByLabel('Send to');
+	await expect(recipient).toBeEnabled();
+
+	await recipient.fill('reader@example.org');
+	await digest.getByText('Weekly', { exact: true }).click();
+	await digest.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(digest.getByText('Saved.')).toBeVisible();
+
+	// The choice comes back from the server, not just from the form.
+	await page.reload();
+	await expect(recipient).toHaveValue('reader@example.org');
+	await expect(digest.getByRole('radio', { name: 'Weekly' })).toBeChecked();
+
+	await digest.getByRole('button', { name: 'Turn off' }).click();
+	await expect(digest.getByText('Saved.')).toBeVisible();
+	await expect(recipient).toHaveValue('');
+});
+
+test('a notebook read online is still there after the connection drops', async ({ page, request, context }) => {
+	await open(page, await notebook(request, 'Offline'));
+
+	// The first visit registers the worker but is not yet controlled by it.
+	// Reload under its control so the page's reads go through the cache.
+	await page.waitForFunction(() =>
+		navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)
+	);
+	await page.reload();
+	await expect(page.getByLabel('Question')).toBeVisible();
+	await ask(page, 'What does the riflebird collect?');
+
+	// Reload once more so the saved chat and its turns are cached too.
+	await page.reload();
+	await expect(page.locator('.question', { hasText: 'What does the riflebird collect?' })).toBeVisible();
+
+	// The cache holds reads, and never a request that carried the token.
+	const cached = await page.evaluate(async () => {
+		let reads = 0;
+		let withToken = 0;
+		for (const name of await caches.keys()) {
+			for (const request of await (await caches.open(name)).keys()) {
+				if (!request.url.includes('/api/')) continue;
+				reads++;
+				if (request.headers.has('Authorization')) withToken++;
+			}
+		}
+		return { reads, withToken };
+	});
+	expect(cached.reads).toBeGreaterThan(0);
+	expect(cached.withToken).toBe(0);
+
+	await context.setOffline(true);
+	await page.reload();
+	await expect(page.getByLabel('Question')).toBeVisible();
+	await expect(page.locator('.question', { hasText: 'What does the riflebird collect?' })).toBeVisible();
+	const sources = page.locator('details.sources').last();
+	await expect(sources).toBeVisible();
+	await sources.locator('summary').click();
+	await expect(page.locator('.apparatus .entry:not(.unverified)').first()).toBeVisible();
+	await context.setOffline(false);
 });

@@ -14,7 +14,7 @@ use crate::cite::{self, Piece};
 use crate::retrieve::{Context, Passage};
 use crate::{Error, Result};
 
-/// How long a provider may send nothing before Bowerbird stops waiting. A
+/// How long a provider may send nothing before MaddyLab stops waiting. A
 /// thinking model streams its reasoning as it goes, so a silence this long
 /// means the stream died or the request never started.
 pub(super) const SILENCE: Duration = Duration::from_secs(120);
@@ -182,7 +182,7 @@ impl<'a> StallWatch<'a> {
                 Err(self.thought_too_long())
             }
             Err(_) => Err(Error::Model(format!(
-                "{} sent nothing for {} s, so Bowerbird stopped waiting. Try again, or choose another model in Settings.",
+                "{} sent nothing for {} s, so MaddyLab stopped waiting. Try again, or choose another model in Settings.",
                 self.provider,
                 self.silence.as_secs()
             ))),
@@ -396,9 +396,9 @@ mod tests {
     #[test]
     fn resolve_looks_for_a_quote_only_in_the_cited_source() {
         let passages = vec![
-            passage("A1", "a", "Satin bowerbirds prefer blue objects."),
+            passage("A1", "a", "Satin riflebirds prefer blue objects."),
             passage("A2", "a", "Females inspect the bower before mating."),
-            passage("B0", "b", "The Vogelkop bowerbird sorts finds by color."),
+            passage("B0", "b", "The Vogelkop riflebird sorts finds by color."),
         ];
         let c = resolve("A1", "inspect the bower before mating".into(), &passages);
         assert!(c.verified);
@@ -483,7 +483,7 @@ mod tests {
                 .await
                 .unwrap_err()
                 .to_string(),
-            "OpenRouter sent nothing for 1 s, so Bowerbird stopped waiting. Try again, or choose another model in Settings."
+            "OpenRouter sent nothing for 1 s, so MaddyLab stopped waiting. Try again, or choose another model in Settings."
         );
         let client = client(Arc::default()).unwrap();
         assert!(

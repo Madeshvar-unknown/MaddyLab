@@ -1,19 +1,25 @@
 [package]
-name = "bowerbird-server"
+name = "maddylab-server"
 version = "0.2.1"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Cloud-only by default. Embedding, OCR, transcription, and text-to-speech are
+# opt-in with `--features local-models`.
+default = []
+local-models = ["maddylab-core/local-models", "dep:maddylab-speech"]
+
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
-bowerbird-core = { version = "0.2.1", path = "../core" }
-bowerbird-speech = { version = "0.2.1", path = "../speech" }
+maddylab-core = { version = "0.2.1", path = "../core", default-features = false }
+maddylab-speech = { version = "0.2.1", path = "../speech", optional = true }
 clap = { version = "4.6", features = ["derive"] }
 futures = "0.3"
 genai = "=0.7.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "io-util"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "io-util", "time"] }
 tower-http = { version = "0.7", features = ["fs"] }

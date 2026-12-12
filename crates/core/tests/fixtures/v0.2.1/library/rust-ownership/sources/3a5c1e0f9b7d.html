@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Understanding Ownership - The Rust Programming Language</title>
+</head>
+<body>
+  <main>
+    <article>
+      <h1>Understanding Ownership</h1>
+      <p>Ownership is Rust’s most unique feature and has deep implications for
+      the rest of the language. It enables Rust to make memory safety
+      guarantees without needing a garbage collector.</p>
+
+      <h2>What Is Ownership?</h2>
+      <p>Each value in Rust has a single owner. There can only be one owner at
+      a time. When the owner goes out of scope, the value will be dropped.
+      Moving a value transfers ownership to the new owner.</p>
+
+      <h2>Borrowing</h2>
+      <p>Instead of transferring ownership, a function can borrow a value.
+      References come in two kinds: shared references, of which there can be
+      many at once, and a single mutable reference. The rules of references
+      are checked by the compiler, so a dangling reference cannot reach a
+      running program.</p>
+    </article>
+  </main>
+</body>
+</html>

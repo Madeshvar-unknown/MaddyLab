@@ -1,6 +1,6 @@
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
-const KEY = 'bowerbird-theme';
+const KEY = 'maddylab-theme';
 
 export function loadTheme(): ThemeChoice {
 	try {

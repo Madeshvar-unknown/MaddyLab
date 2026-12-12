@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Citation, Piece, Source } from '#lib/api.ts';
-	import { citeRuns, joinPieces, parse } from '#lib/markdown.ts';
-	import Mark, { clip } from './Mark.svelte';
+	import { clip } from '#lib/format.ts';
+	import { joinPieces, parse } from '#lib/markdown.ts';
 	import Rich from './Rich.svelte';
 
 	let {
@@ -16,51 +16,52 @@
 		citations: Citation[];
 		sources: Map<string, Source>;
 		active: Citation[] | null;
-		/** List the quotes after the text on screens without a margin. */
+		/** List the quotes after the text, where they can be opened. */
 		apparatus?: boolean;
 		onopen: (citations: Citation[], el: HTMLElement) => void;
 	} = $props();
 
+	// Citations become private-use placeholders before parse() sees the text,
+	// so a quote's "|" cannot be mistaken for a table column separator.
 	const joined = $derived(joinPieces(pieces, citations));
 	const blocks = $derived(parse(joined.text));
-	// The margin holds at most two quotes per paragraph or list item, so dense
-	// answers don't stack notes far below the lines that cite them.
-	const noted = $derived(new Set(citeRuns(blocks).flatMap((run) => run.slice(0, 2))));
 	const groupCitations = (group: number) => joined.groups[group].map((i) => citations[i]);
 	const groupPage = (group: Citation[]) => group.find((c) => c.page !== null)?.page;
 </script>
 
+<!-- The answer reads as plain study text: no superscript sigla and no quote
+     callouts among the sentences. The passages follow it, folded away. -->
 <div class="answer">
-	<Rich {blocks}>
-		{#snippet cite(group: number)}
-			{@const cited = groupCitations(group)}
-			{@const source = cited[0].source_id ? sources.get(cited[0].source_id) : undefined}
-			<Mark
-				citations={cited}
-				title={source?.title ?? 'a removed source'}
-				active={active !== null && active[0] === cited[0]}
-				note={noted.has(group)}
-				onopen={(el) => onopen(cited, el)}
-			/>
-		{/snippet}
-	</Rich>
+	<Rich {blocks} />
 </div>
 {#if apparatus && joined.groups.length}
-	<!-- On narrow screens there is no margin; the quotes follow the text,
-	     as the apparatus does under the text of a printed edition. -->
-	<ol class="apparatus" aria-label="Quotes in this text">
-		{#each joined.groups as _, group (group)}
-			{@const cited = groupCitations(group)}
-			{@const page = groupPage(cited)}
-			<li>
-				<button class="entry" onclick={(e) => onopen(cited, e.currentTarget)}>
-					<span class="siglum">{cited[0].letter}{#if !cited.every((c) => c.verified)}†{/if}</span>
-					{#if page}<span class="loc">p. {page}</span>{/if}
-					“{clip(cited[0].quote, 120)}”
-				</button>
-			</li>
-		{/each}
-	</ol>
+	<!-- Folded away by default, so the answer reads as clean notes; the
+	     summary sits at the answer's foot, beside its footer. -->
+	<details class="sources">
+		<summary>View sources ({joined.groups.length})</summary>
+		<ol class="apparatus" aria-label="Quotes in this text">
+			{#each joined.groups as _, group (group)}
+				{@const cited = groupCitations(group)}
+				{@const page = groupPage(cited)}
+				{@const verified = cited.every((c) => c.verified)}
+				{@const source = cited[0].source_id ? sources.get(cited[0].source_id) : undefined}
+				{@const title = `${source?.title ?? 'a removed source'}${page ? `, page ${page}` : ''}`}
+				<li>
+					<button
+						class="entry"
+						class:unverified={!verified}
+						class:active={active !== null && active[0] === cited[0]}
+						{title}
+						onclick={(e) => onopen(cited, e.currentTarget)}
+					>
+						<span class="siglum">{cited[0].letter}{#if !verified}†{/if}</span>
+						{#if page}<span class="loc">p. {page}</span>{/if}
+						“{clip(cited[0].quote, 120)}”
+					</button>
+				</li>
+			{/each}
+		</ol>
+	</details>
 {/if}
 
 <style>
@@ -71,11 +72,25 @@
 	.answer:empty {
 		display: none;
 	}
-	.apparatus {
-		display: none;
+	.sources {
 		margin: 1.25rem 0 0;
 		padding: 0.75rem 0 0;
 		border-top: 1px solid var(--line);
+	}
+	.sources summary {
+		width: fit-content;
+		color: var(--rubric);
+		font-size: var(--t-xs);
+		font-weight: 600;
+		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.sources summary:hover {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+	}
+	.apparatus {
+		margin: 0.4rem 0 0;
+		padding: 0;
 		list-style: none;
 	}
 	.entry {
@@ -90,6 +105,10 @@
 		text-align: left;
 		cursor: pointer;
 	}
+	.entry:hover,
+	.entry.active {
+		background: var(--highlight);
+	}
 	.siglum {
 		margin-right: 0.3em;
 		color: var(--rubric);
@@ -100,9 +119,7 @@
 		margin-right: 0.3em;
 		font-style: italic;
 	}
-	@media (max-width: 959px) {
-		.apparatus {
-			display: block;
-		}
+	.unverified .siglum {
+		color: var(--ink-2);
 	}
 </style>

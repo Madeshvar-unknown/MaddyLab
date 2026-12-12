@@ -202,16 +202,20 @@
 	}
 	.search-bar input[type='search'] {
 		width: 100%;
-		padding: calc(0.45rem - var(--cap-lift)) 0.65rem calc(0.45rem + var(--cap-lift));
-		border: 0;
-		border-radius: 4px;
-		background: var(--page);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		height: var(--control-h);
+		padding: 0 0.75rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
+		background: var(--raised);
 		font-size: var(--t-s);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
 	}
 	.search-bar input[type='search']:focus {
-		outline: 1px solid var(--ink);
-		outline-offset: 0;
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 	.toggle {
 		display: flex;

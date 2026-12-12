@@ -93,7 +93,7 @@ pub(crate) fn model_error(model: &str, server: Option<&str>, error: genai::Error
                     "Ollama isn't answering on this device. “{model}” goes to Ollama because no other provider is named in front of it. To use another provider, put its name in front in Settings, as in groq::model-name. For a server on another computer, add its address in Settings."
                 )
             } else {
-                format!("Bowerbird couldn't reach {provider}. Check your internet connection.")
+                format!("MaddyLab couldn't reach {provider}. Check your internet connection.")
             }
         }
         (G::ChatResponse { .. }, None) => match reason {
@@ -215,7 +215,7 @@ mod tests {
         let target = provider(AdapterKind::OpenRouter, None).await;
         assert_eq!(
             model_error("open_router::x", None, stream_failure(target).await).to_string(),
-            "Bowerbird couldn't reach OpenRouter. Check your internet connection."
+            "MaddyLab couldn't reach OpenRouter. Check your internet connection."
         );
         let target = provider(AdapterKind::Ollama, None).await;
         assert_eq!(

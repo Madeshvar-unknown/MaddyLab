@@ -1,17 +1,17 @@
-//! Live checks against the services Bowerbird depends on: the default model,
+//! Live checks against the services MaddyLab depends on: the default model,
 //! YouTube's caption clients, web page extraction, and DuckDuckGo. They run
-//! only with BOWERBIRD_LIVE=1. Reads DEEPSEEK_API_KEY from the environment,
+//! only with MADDYLAB_LIVE=1. Reads DEEPSEEK_API_KEY from the environment,
 //! else from the workspace .env.
 
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use bowerbird_core::ask::{self, DEFAULT_MODEL};
-use bowerbird_core::index::Index;
-use bowerbird_core::notebook::Notebook;
-use bowerbird_core::settings::Settings;
-use bowerbird_core::{retrieve, search, web, youtube};
 use genai::resolver::{AuthData, AuthResolver};
+use maddylab_core::ask::{self, DEFAULT_MODEL};
+use maddylab_core::index::Index;
+use maddylab_core::notebook::Notebook;
+use maddylab_core::settings::Settings;
+use maddylab_core::{retrieve, search, web, youtube};
 
 const KEY: &str = "DEEPSEEK_API_KEY";
 
@@ -33,19 +33,19 @@ fn key() -> String {
 }
 
 fn live() -> bool {
-    let on = std::env::var("BOWERBIRD_LIVE").as_deref() == Ok("1");
+    let on = maddylab_core::live_tests();
     if !on {
-        eprintln!("skipped: set BOWERBIRD_LIVE=1 to call live services");
+        eprintln!("skipped: set MADDYLAB_LIVE=1 to call live services");
     }
     on
 }
 
 /// Whether a service turned this machine away or was too slow that day, as
 /// YouTube and DuckDuckGo do to data center addresses. That says nothing
-/// about Bowerbird's readers, so the check is skipped with a warning that the
+/// about MaddyLab's readers, so the check is skipped with a warning that the
 /// workflow run shows. Every other error fails the test: a reader that is out
 /// of date gets an answer it can't use, not a refusal.
-fn turned_away(check: &str, error: &bowerbird_core::Error) -> bool {
+fn turned_away(check: &str, error: &maddylab_core::Error) -> bool {
     const SIGNS: [&str; 7] = [
         "(403",
         "(429",
@@ -76,19 +76,19 @@ async fn answers_with_a_verified_citation() {
         .build()
         .unwrap();
 
-    let dir = std::env::temp_dir().join(format!("bowerbird-live-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("maddylab-live-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut nb = Notebook::open_or_create(&dir, "Live").unwrap();
     nb.add_text(
-        "Vogelkop bowerbird",
-        "# Vogelkop bowerbird\nThe Vogelkop bowerbird builds a hut of sticks over a mat of moss.\n\
+        "Vogelkop riflebird",
+        "# Vogelkop riflebird\nThe Vogelkop riflebird builds a hut of sticks over a mat of moss.\n\
          ## Decorations\nIn front of the hut it sorts its finds into separate piles by color: \
          red fruit, black beetle wings, and blue berries each get their own pile.\n",
     )
     .unwrap();
     let (index, _) = Index::open_synced(&nb).unwrap();
 
-    let question = "How does the Vogelkop bowerbird arrange its decorations?";
+    let question = "How does the Vogelkop riflebird arrange its decorations?";
     let started = Instant::now();
     let ctx = retrieve::gather(&index, &nb, question).unwrap();
     let prompt = ask::prompt(&index, &nb, &ctx, question).unwrap();
@@ -140,7 +140,7 @@ async fn youtube_playlists_still_list_their_videos() {
     let playlist = youtube::playlist("PLUl4u3cNGP61Oq3tWYp6V_F-5jb5L2iHb")
         .await
         .unwrap();
-    // The feed standing in means the page has a shape Bowerbird can't read:
+    // The feed standing in means the page has a shape MaddyLab can't read:
     // playlists work, but only their first videos.
     assert!(!playlist.cut_short, "the playlist page has changed shape");
     // A lecture may be taken down one day; most of them staying is enough.

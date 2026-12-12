@@ -138,8 +138,11 @@ impl Doc {
     }
 }
 
-/// Parses ATX headings (`#` to `######`) outside fenced code blocks.
+/// Parses ATX headings (`#` to `######`) outside fenced code blocks, and takes
+/// pictures written inline as `![alt](src)` out of the text, leaving a figure
+/// where each stood.
 pub fn markdown(text: String) -> Doc {
+    let (text, figures) = markdown_images(&text);
     let mut sections = Vec::new();
     let mut fence: Option<&str> = None;
     let mut offset = 0;
@@ -185,8 +188,90 @@ pub fn markdown(text: String) -> Doc {
         text,
         page_starts: Vec::new(),
         sections,
-        figures: Vec::new(),
+        figures,
     }
+}
+
+/// Takes `![alt](src)` out of Markdown outside fenced code blocks, returning
+/// the text without it and a figure wherever one stood. Sizes come from the
+/// saved file later; a picture that was never saved is dropped there.
+fn markdown_images(text: &str) -> (String, Vec<Figure>) {
+    let mut out = String::with_capacity(text.len());
+    let mut figures = Vec::new();
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start_matches(' ');
+        let indented = line.len() - trimmed.len() > 3;
+        let marker = if indented {
+            None
+        } else if trimmed.starts_with("```") {
+            Some("```")
+        } else if trimmed.starts_with("~~~") {
+            Some("~~~")
+        } else {
+            None
+        };
+        if let Some(open) = fence {
+            out.push_str(line);
+            if marker == Some(open) {
+                fence = None;
+            }
+            continue;
+        }
+        if marker.is_some() || indented {
+            if let Some(marker) = marker {
+                fence = Some(marker);
+            }
+            out.push_str(line);
+            continue;
+        }
+        let mut rest = line;
+        while let Some(found) = rest.find("![") {
+            let Some((alt, src, after)) = image_syntax(&rest[found..]) else {
+                break;
+            };
+            out.push_str(&rest[..found]);
+            figures.push(Figure {
+                start: out.len(),
+                src,
+                file: String::new(),
+                caption: alt,
+                width: 0,
+                height: 0,
+            });
+            rest = after;
+        }
+        out.push_str(rest);
+    }
+    (out, figures)
+}
+
+/// Splits the `![alt](src)` at the start of `text` into its alt text, address
+/// and the text after it. Parentheses may nest in the address; a title after
+/// the address is ignored.
+fn image_syntax(text: &str) -> Option<(String, String, &str)> {
+    let body = text.strip_prefix("![")?;
+    let alt_end = body.find(']')?;
+    let alt = body[..alt_end].trim();
+    let after_alt = body[alt_end + 1..].strip_prefix('(')?;
+    let mut depth = 1;
+    let mut close = None;
+    for (i, c) in after_alt.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let src = after_alt[..close].split_whitespace().next()?;
+    Some((alt.to_string(), src.to_string(), &after_alt[close + 1..]))
 }
 
 /// `text` without picture marks.
@@ -211,6 +296,35 @@ mod tests {
             .collect();
         assert_eq!(titles, vec![("Intro", 1), ("Details", 2)]);
         assert_eq!(&doc.text[doc.sections[1].start..][..10], "## Details");
+    }
+
+    #[test]
+    fn markdown_images_leave_the_text_and_become_figures() {
+        let text = "![Satin bower](https://example.org/bower.png)\nSource: https://example.org\n\n# Seen\n```\n![Not a picture](x)\n```\n";
+        let doc = markdown(text.to_string());
+        assert_eq!(
+            doc.text,
+            "\nSource: https://example.org\n\n# Seen\n```\n![Not a picture](x)\n```\n"
+        );
+        assert_eq!(
+            doc.figures,
+            vec![Figure {
+                start: 0,
+                src: "https://example.org/bower.png".into(),
+                file: String::new(),
+                caption: "Satin bower".into(),
+                width: 0,
+                height: 0,
+            }]
+        );
+        assert_eq!(doc.sections[0].start, doc.text.find("# Seen").unwrap());
+    }
+
+    #[test]
+    fn a_markdown_address_may_hold_parentheses() {
+        let doc = markdown("![One](https://example.org/a_(b).png) after".to_string());
+        assert_eq!(doc.text, " after");
+        assert_eq!(doc.figures[0].src, "https://example.org/a_(b).png");
     }
 
     #[test]

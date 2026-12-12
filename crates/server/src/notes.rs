@@ -8,12 +8,12 @@ use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use bowerbird_core::ask::{self, Citation};
-use bowerbird_core::cite::{self, Piece};
-use bowerbird_core::index::Index;
-use bowerbird_core::notebook::Notebook;
-use bowerbird_core::report;
 use futures::Stream;
+use maddylab_core::ask::{self, Citation};
+use maddylab_core::cite::{self, Piece};
+use maddylab_core::index::Index;
+use maddylab_core::notebook::Notebook;
+use maddylab_core::report;
 use serde::{Deserialize, Serialize};
 
 use crate::chats::send_event;
@@ -24,9 +24,9 @@ use crate::{
 
 #[derive(Serialize)]
 pub(crate) struct NoteSummary {
-    id: String,
-    title: String,
-    updated: u64,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) updated: u64,
 }
 
 #[derive(Serialize)]

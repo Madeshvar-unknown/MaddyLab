@@ -1,23 +1,32 @@
 [package]
-name = "bowerbird-core"
+name = "maddylab-core"
 version = "0.2.1"
 edition = "2024"
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# This fork is the cloud-only product: the default build has no ONNX, OCR,
+# Whisper, or Kokoro. Build with `--features local-models` for the upstream
+# on-device engines.
+default = []
+local-models = ["dep:fastembed", "dep:oar-ocr"]
+
 [dependencies]
+comrak = { version = "1.4.0", default-features = false }
 dom_smoothie = "0.18"
 encoding_rs = "0.8"
-# Pinned with ort =2.0.0-rc.13, which bowerbird-speech's Kokoro shares; two
+# Pinned with ort =2.0.0-rc.13, which maddylab-speech's Kokoro shares; two
 # ort versions can't link into one binary.
-fastembed = { version = "=7.1.1", default-features = false, features = ["ort-download-binaries-rustls-tls"] }
+fastembed = { version = "=7.1.1", default-features = false, features = ["ort-download-binaries-rustls-tls"], optional = true }
 futures = "0.3"
 genai = "=0.7.5"
-oar-ocr = { version = "0.10", default-features = false, features = ["simd"] }
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls-tls", "hostname"] }
+oar-ocr = { version = "0.10", default-features = false, features = ["simd"], optional = true }
 # The PDFium build that scripts/fetch-pdfium.sh and scripts/windows.sh download.
 pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_7881", "thread_safe"] }
 quick-xml = { version = "0.42", features = ["escape-html"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form"] }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -30,4 +39,16 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2
 
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-root-certs = "1"
+
+# OS keychain (SB-065). Windows Credential Manager, macOS Keychain and the
+# Linux Secret Service hold provider keys, the SMTP password and Google tokens.
+# Other targets use the plaintext TOML fallback.
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
 

@@ -210,6 +210,12 @@
 		font-size: var(--t-xs);
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.action:disabled {
 		color: var(--ink-2);
@@ -218,6 +224,9 @@
 	.action.quiet {
 		color: var(--ink-2);
 		font-weight: 400;
+	}
+	.action.quiet:hover:not(:disabled) {
+		color: var(--ink);
 	}
 	.confirm {
 		padding: 1rem 1.5rem;

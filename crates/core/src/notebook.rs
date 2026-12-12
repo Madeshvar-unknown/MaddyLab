@@ -8,7 +8,8 @@
 //!   chats/<id>.jsonl         one conversation: questions, answers, citations
 //!   studio/<id>.json         flashcards, quizzes and other study material
 //!   guide.json               overview and suggested questions, per source set
-//!   .bowerbird/index.sqlite  derived cache, rebuilt when missing
+//!   .maddylab/index.sqlite  derived cache, rebuilt when missing
+//!   .maddylab/changes.jsonl append-only log of writes and deletions
 //! ```
 
 use std::path::{Component, Path, PathBuf};
@@ -25,11 +26,13 @@ mod add;
 mod items;
 
 pub use add::{ZipImport, check_file};
-pub use items::{FIRST_CHAT, Item};
+pub use items::{CHANGES_FILE, Change, ChangeKind, FIRST_CHAT, Item};
 
 /// Size of the finds palette that source colors index into.
 pub const FIND_COLORS: u8 = 8;
-pub const HOME_ENV: &str = "BOWERBIRD_HOME";
+pub const HOME_ENV: &str = "MADDYLAB_HOME";
+/// The older name, still read so an upgraded install finds its notebooks.
+const LEGACY_HOME_ENV: &str = "STUDYBOT_HOME";
 /// Longest notebook folder name in bytes, well under the usual 255-byte
 /// file-name limit even after a "-2" suffix.
 const SLUG_MAX: usize = 80;
@@ -48,7 +51,7 @@ pub enum SourceKind {
     Audio,
 }
 
-/// Endings of the audio and video files Bowerbird transcribes (extracting the
+/// Endings of the audio and video files MaddyLab transcribes (extracting the
 /// default audio track from MP4/MOV/MKV containers via symphonia).
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "webm", "mp4", "m4v", "mov", "mkv",
@@ -127,15 +130,24 @@ pub struct Notebook {
     pub sources: Vec<Source>,
 }
 
-/// `$BOWERBIRD_HOME`, else `~/Bowerbird`.
+/// `$MADDYLAB_HOME` (or the older `$STUDYBOT_HOME`), else `~/MaddyLab`.
+/// When only `~/StudyBot` exists, that folder is read instead, so an upgrade
+/// keeps its notebooks. The notebooks themselves are unchanged; `notebook.toml`
+/// never moves.
 pub fn library_root() -> PathBuf {
-    if let Some(dir) = std::env::var_os(HOME_ENV) {
+    if let Some(dir) = crate::env_var(&[HOME_ENV, LEGACY_HOME_ENV]) {
         return dir.into();
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .unwrap_or_default();
-    PathBuf::from(home).join("Bowerbird")
+    library_in(&PathBuf::from(home))
+}
+
+/// The library folder under `base`: `MaddyLab`, or `StudyBot` when only that
+/// one exists. Also used by the phone app, whose data folder holds it.
+pub fn library_in(base: &Path) -> PathBuf {
+    crate::folder_in(base, "MaddyLab", "StudyBot")
 }
 
 /// Folder name for a notebook title: lowercase letters and digits joined by
@@ -271,7 +283,7 @@ impl Notebook {
         if dir.is_dir() {
             refuse_links(dir, dir)?;
         }
-        for sub in ["sources", "notes", "chats", ".bowerbird"] {
+        for sub in ["sources", "notes", "chats", ".maddylab"] {
             std::fs::create_dir_all(dir.join(sub))?;
         }
         let nb = Notebook {
@@ -298,7 +310,7 @@ impl Notebook {
     }
 
     pub fn index_path(&self) -> PathBuf {
-        self.dir.join(".bowerbird").join("index.sqlite")
+        self.dir.join(".maddylab").join("index.sqlite")
     }
 
     pub fn source_path(&self, source: &Source) -> PathBuf {
@@ -374,8 +386,9 @@ impl Notebook {
         Ok(())
     }
 
-    /// Keeps the figures whose picture was saved, naming their files. The
-    /// index can then be rebuilt without fetching anything.
+    /// Keeps the figures whose picture was saved, naming their files and,
+    /// when the extraction couldn't know them, reading their sizes from the
+    /// saved file. The index can then be rebuilt without fetching anything.
     fn keep_saved_figures(&self, source: &Source, doc: &mut Doc) {
         let dir = self.images_dir(source);
         doc.figures.retain_mut(|figure| {
@@ -385,8 +398,18 @@ impl Notebook {
                 .find(|name| dir.join(name).exists());
             if let Some(name) = saved {
                 figure.file = name;
+                if figure.width == 0 || figure.height == 0 {
+                    let size = std::fs::read(dir.join(&figure.file))
+                        .ok()
+                        .as_deref()
+                        .and_then(zipdoc::picture_kind);
+                    if let Some((_, width, height)) = size {
+                        figure.width = width;
+                        figure.height = height;
+                    }
+                }
             }
-            !figure.file.is_empty()
+            !figure.file.is_empty() && figure.width > 0 && figure.height > 0
         });
     }
 
@@ -443,6 +466,7 @@ impl Notebook {
         source.title = title.to_string();
         let source = source.clone();
         self.save()?;
+        self.record_change(ChangeKind::Source, id, false)?;
         Ok(source)
     }
 
@@ -455,6 +479,7 @@ impl Notebook {
         source.excluded = excluded;
         let source = source.clone();
         self.save()?;
+        self.record_change(ChangeKind::Source, id, false)?;
         Ok(source)
     }
 
@@ -483,6 +508,7 @@ impl Notebook {
                 _ => {}
             }
         }
+        self.record_change(ChangeKind::Source, id, true)?;
         Ok(())
     }
 
@@ -498,9 +524,12 @@ impl Notebook {
                     other => other,
                 }),
             },
-            SourceKind::Markdown | SourceKind::Youtube => {
-                Ok(doc::markdown(std::fs::read_to_string(path)?))
+            SourceKind::Markdown => {
+                let mut doc = doc::markdown(std::fs::read_to_string(path)?);
+                self.keep_saved_figures(source, &mut doc);
+                Ok(doc)
             }
+            SourceKind::Youtube => Ok(doc::markdown(std::fs::read_to_string(path)?)),
             SourceKind::Text => Ok(Doc::plain(std::fs::read_to_string(path)?)),
             SourceKind::Web => {
                 let (_, mut doc) =
@@ -523,15 +552,15 @@ impl Notebook {
                 Ok(transcript) => Ok(doc::markdown(transcript)),
                 Err(_) => Err(Error::Invalid(
                     std::fs::read_to_string(self.transcript_failure_path(source))
-                        .unwrap_or_else(|_| "Bowerbird is transcribing this recording.".into()),
+                        .unwrap_or_else(|_| "MaddyLab is transcribing this recording.".into()),
                 )),
             },
         }
     }
 }
 
-/// Picture formats a browser shows that are saved from web pages.
-pub const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "png", "gif", "webp"];
+/// Picture formats a browser shows that MaddyLab saves.
+pub const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "png", "gif", "webp", "avif"];
 
 /// File name of the picture fetched from `src`: the same address always
 /// gives the same name.
@@ -544,6 +573,23 @@ pub fn image_file(src: &str, ext: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_library_root_reads_the_new_variable_then_the_old_one() {
+        let new_dir = std::env::temp_dir().join("maddylab-home-new");
+        let old_dir = std::env::temp_dir().join("maddylab-home-old");
+        // SAFETY: no other test reads these variables.
+        unsafe {
+            std::env::remove_var(HOME_ENV);
+            std::env::remove_var(LEGACY_HOME_ENV);
+            std::env::set_var(LEGACY_HOME_ENV, &old_dir);
+            assert_eq!(library_root(), old_dir);
+            std::env::set_var(HOME_ENV, &new_dir);
+            assert_eq!(library_root(), new_dir);
+            std::env::remove_var(HOME_ENV);
+            std::env::remove_var(LEGACY_HOME_ENV);
+        }
+    }
 
     #[test]
     fn letters_continue_past_z() {
@@ -559,7 +605,7 @@ mod tests {
 
     #[test]
     fn removed_sources_keep_their_letters_retired() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-remove-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-remove-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         nb.add_text("One", "Satin bowers.").unwrap();
@@ -579,7 +625,7 @@ mod tests {
 
     #[test]
     fn notebooks_naming_files_outside_their_folder_do_not_open() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-escape-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-escape-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         let source = |id: &str, file: &str| {
@@ -606,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_source_keeps_only_a_web_address() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-address-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-address-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         for (url, kept) in [
@@ -633,7 +679,7 @@ mod tests {
     #[test]
     fn notebooks_holding_links_do_not_open() {
         use std::os::unix::fs::symlink;
-        let tmp = std::env::temp_dir().join(format!("bowerbird-links-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("maddylab-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let elsewhere = tmp.join("elsewhere");
         std::fs::create_dir_all(&elsewhere).unwrap();
@@ -674,7 +720,7 @@ mod tests {
 
     #[test]
     fn switched_off_sources_stay_off_after_reopening() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-excluded-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-excluded-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "History").unwrap();
         let a = nb.add_text("One", "Westphalia.").unwrap();
@@ -710,7 +756,7 @@ mod tests {
             ("map.png", &map),
             ("icon.png", &icon),
         ]);
-        let dir = std::env::temp_dir().join(format!("bowerbird-pictures-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-pictures-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "History").unwrap();
         let source = nb.add_named("war.epub", &book).unwrap();

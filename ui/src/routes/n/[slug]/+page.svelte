@@ -24,6 +24,7 @@
 	import Composer from '#lib/components/Composer.svelte';
 	import Contents from '#lib/components/Contents.svelte';
 	import DropZone from '#lib/components/DropZone.svelte';
+	import EmailChatDialog from '#lib/components/EmailChatDialog.svelte';
 	import Guide from '#lib/components/Guide.svelte';
 	import DraftPane from '#lib/components/DraftPane.svelte';
 	import NotebookHeading from '#lib/components/NotebookHeading.svelte';
@@ -60,6 +61,7 @@
 	let styleDialog: StyleDialog;
 	let reportDialog: ReportDialog;
 	let tableDialog: TableDialog;
+	let emailDialog: EmailChatDialog;
 	let composer = $state<Composer>();
 	let startButton = $state<HTMLButtonElement>();
 
@@ -324,7 +326,7 @@
 	{/if}
 {/snippet}
 
-<svelte:head><title>{notebook ? `${notebook.title} · Bowerbird` : 'Bowerbird'}</title></svelte:head>
+<svelte:head><title>{notebook ? `${notebook.title} · MaddyLab` : 'MaddyLab'}</title></svelte:head>
 
 
 <svelte:window onkeydown={shortcut} />
@@ -379,11 +381,14 @@
 
 	<main class="text" inert={covered}>
 		{#if notebook}
+			{#each notebook.failures ?? [] as failure}
+				<p class="notice problem" role="alert">{failure.what} failed: {failure.problem}</p>
+			{/each}
 			{#if notices.notice && notebook.sources.length === 0}{@render noticeLine(notices.notice)}{/if}
 			{#if notebook.sources.length === 0 && additions.pending.length === 0}
 				<div class="start">
 					<p>Add a PDF, a link, or pasted text to start. You can also drop files anywhere on this page.</p>
-					<button class="primary" bind:this={startButton} onclick={() => addDialog.show()}>Add sources</button>
+					<button class="btn btn-primary" bind:this={startButton} onclick={() => addDialog.show()}>Add sources</button>
 				</div>
 			{:else if talk.turns.length === 0 && !talk.live}
 				<Guide
@@ -417,6 +422,15 @@
 						onclick={() => talk.chat && download(api.exportChat(slug, talk.chat), `${slug}-${talk.chat}.md`)}
 					>
 						Export Markdown
+					</button>
+					<button
+						class="action quiet"
+						onclick={() => {
+							const chat = talk.chats.find((c) => c.id === talk.chat);
+							if (talk.chat) emailDialog.show(talk.chat, chat?.title ?? '');
+						}}
+					>
+						Send by email
 					</button>
 					<button class="action quiet" onclick={talk.remove}>Delete this conversation</button>
 				</p>
@@ -559,19 +573,29 @@
 	onurl={additions.url}
 	ontext={additions.text}
 	onfind={(question) => api.research(slug, question).catch((e) => describe(e))}
+	ondocsearch={(query) => api.gdocSearch(slug, query).catch((e) => describe(e))}
+	ondocadd={additions.gdoc}
+	onimagesearch={(query, license) => api.imageSearch(slug, query, license).catch((e) => describe(e))}
+	onimageadd={(image) => additions.image({
+		image_url: image.image_url,
+		page_url: image.page_url,
+		title: image.title,
+		alt: image.title,
+		license: image.license ?? ''
+	})}
 />
 <StudyDialog
 	bind:this={studyDialog}
-	oncreate={(kind, count, difficulty, topic, format) => studio.create(kind, count, difficulty, topic, '', format)}
+	oncreate={(kind, count, difficulty, topic) => studio.create(kind, count, difficulty, topic)}
 />
 <StyleDialog bind:this={styleDialog} {profiles} {defaultModel} onsave={saveStyle} />
 <ReportDialog bind:this={reportDialog} oncreate={reports.write} />
 <TableDialog bind:this={tableDialog} oncreate={(collect, topic) => studio.create('table', 1, 'medium', topic, collect)} />
+<EmailChatDialog bind:this={emailDialog} {slug} />
 
 <style>
 	/* A centered spread: sources | text | margin. The margin column stays
-	   empty in the grid; quotes float into it from the text, and the passage
-	   sheet covers it, so the text never moves. */
+	   empty in the grid; the passage sheet covers it, so the text never moves. */
 	.spread {
 		--sources: 15rem;
 		--sources-gap: 3.5rem;
@@ -594,8 +618,9 @@
 		top: 0.5rem;
 		left: 0.5rem;
 		z-index: 40;
-		padding: calc(0.5rem - var(--cap-lift)) 0.85rem calc(0.5rem + var(--cap-lift));
-		border-radius: 4px;
+		padding: 0.5rem 0.85rem;
+		border: 1px solid var(--rubric);
+		border-radius: var(--r-sm);
 		background: var(--rubric);
 		color: var(--on-accent);
 		transform: translateY(-200%);
@@ -645,6 +670,12 @@
 		font-style: normal;
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.action:disabled {
 		color: var(--ink-2);
@@ -656,7 +687,7 @@
 		font-style: italic;
 		font-weight: 400;
 	}
-	.action.quiet:hover {
+	.action.quiet:hover:not(:disabled) {
 		color: var(--ink);
 	}
 	.start p {
@@ -664,20 +695,6 @@
 		color: var(--ink-2);
 		font-size: var(--t-m);
 		font-style: italic;
-	}
-	.primary {
-		align-self: flex-start;
-		padding: calc(0.5rem - var(--cap-lift)) 1rem calc(0.5rem + var(--cap-lift));
-		border: 1px solid var(--rubric);
-		border-radius: 4px;
-		background: none;
-		color: var(--rubric);
-		font-size: var(--t-s);
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.primary:hover {
-		background: var(--highlight);
 	}
 	.notice {
 		margin: 0 0 0.75rem;
@@ -747,7 +764,7 @@
 		}
 	}
 
-	/* No margin: one column, and quotes follow each answer. */
+	/* No margin: one column, and the citations follow each answer. */
 	@media (max-width: 959px) {
 		.spread {
 			grid-template-columns: minmax(0, 1fr);

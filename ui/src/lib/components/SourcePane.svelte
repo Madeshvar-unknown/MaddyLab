@@ -449,9 +449,9 @@
 		{:else if source.reading}
 			<p class="status" role="status">{readingNote(source.reading)}. The text appears here when it's done.</p>
 		{:else if source.error}
-			<p class="problem">Bowerbird couldn't read this source. {source.error}</p>
+			<p class="problem">MaddyLab couldn't read this source. {source.error}</p>
 		{:else if source.chunks === 0}
-			<p class="status">This source has no text Bowerbird can read.</p>
+			<p class="status">This source has no text MaddyLab can read.</p>
 		{:else}
 			{#if outline && outline.length > 1}
 				<details class="contents" bind:open={contentsOpen}>
@@ -540,6 +540,12 @@
 		font-size: var(--t-xs);
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.action:disabled {
 		color: var(--ink-2);
@@ -550,8 +556,14 @@
 		color: var(--ink-2);
 		font-weight: 400;
 	}
+	.action.quiet:hover:not(:disabled) {
+		color: var(--ink);
+	}
 	.action.danger {
 		color: var(--danger);
+	}
+	.action.danger:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--danger) 80%, var(--ink));
 	}
 	.text > .action,
 	.entry > .action {
@@ -566,13 +578,21 @@
 	.rename input {
 		flex: 1;
 		min-width: 0;
-		padding: calc(0.3rem - var(--cap-lift)) 0.5rem calc(0.3rem + var(--cap-lift));
-		border: 0;
-		border-radius: 4px;
-		background: var(--page);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		height: var(--control-h);
+		padding: 0 0.65rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
+		background: var(--raised);
 		font-size: var(--t-m);
 		font-style: italic;
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
+	}
+	.rename input:focus {
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 	.confirm {
 		padding: 1rem 1.5rem;

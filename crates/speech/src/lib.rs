@@ -94,7 +94,7 @@ async fn fetch(
     files: &[(&str, &str)],
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
-    let http = bowerbird_core::http::client()
+    let http = maddylab_core::http::client()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
         .build()
@@ -136,7 +136,7 @@ async fn fetch(
         if format!("{:x}", hash.finalize()) != sha256 {
             tokio::fs::remove_file(&part).await?;
             return Err(Error::Download(format!(
-                "{file} arrived different from the file Bowerbird expects, so it was discarded. Try again."
+                "{file} arrived different from the file MaddyLab expects, so it was discarded. Try again."
             )));
         }
         tokio::fs::rename(&part, &path).await?;
@@ -233,7 +233,7 @@ mod tests {
                 let _ = conn.write_all(response.as_bytes()).await;
             }
         });
-        let dir = std::env::temp_dir().join(format!("bowerbird-fetch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-fetch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let expected = format!("{:x}", Sha256::digest(body));
         fetch(&dir, &repository, &[("voices/a.bin", &expected)], |_, _| {})

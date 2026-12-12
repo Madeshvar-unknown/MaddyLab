@@ -112,77 +112,74 @@
 		margin-top: 0.9rem;
 		padding: 0.9rem;
 		border: 1px solid var(--line);
-		border-radius: 6px;
-		background: var(--raised);
+		border-radius: var(--r-md);
+		background: var(--sunken);
 	}
 	.picker-bar {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;
 	}
-	select {
-		flex: 1;
-		min-width: 0;
-		padding: 0.5rem 0.65rem;
-		border: 0;
-		border-radius: 4px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--edge);
-		color: var(--ink);
-	}
+	select,
 	input {
 		flex: 1;
-		min-width: 0;
-		padding: calc(0.5rem - var(--cap-lift)) 0.65rem calc(0.5rem + var(--cap-lift));
-		border: 0;
-		border-radius: 4px;
+		min-width: 10rem;
+		height: var(--control-h-sm);
+		padding: 0 0.65rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
 		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		color: var(--ink);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
 	}
+	select:focus,
 	input:focus {
-		outline: 1px solid var(--ink);
-		outline-offset: 0;
-	}
-	.picker-bar select,
-	.picker-bar input {
-		background: var(--page);
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 	.hint {
-		margin: 0.5rem 0 0;
+		margin: 0.6rem 0 0;
 		font-size: var(--t-xs);
 		font-style: italic;
 		color: var(--ink-2);
 	}
 	code {
 		font-family: var(--mono);
+		font-size: 0.9em;
 	}
 	.problem {
-		margin: 0.5rem 0 0;
+		margin: 0.6rem 0 0;
 		color: var(--danger);
 	}
 	.model-list {
-		margin: 0.65rem 0 0;
+		display: grid;
+		gap: 2px;
+		margin: 0.75rem 0 0;
 		padding: 0;
 		max-height: 15rem;
 		overflow-y: auto;
 		list-style: none;
-		border-top: 1px solid var(--line);
-	}
-	.model-list li {
-		border-bottom: 1px solid var(--line);
 	}
 	.model-pick {
 		display: block;
 		width: 100%;
-		padding: 0.4rem 0.25rem;
+		padding: 0.45rem 0.6rem;
 		border: 0;
-		background: none;
+		border-radius: 4px;
+		background: transparent;
 		color: var(--ink);
 		font-size: var(--t-xs);
 		text-align: left;
 		cursor: pointer;
+		transition:
+			background-color var(--dur) var(--ease),
+			color var(--dur) var(--ease);
 	}
 	.model-pick:hover {
+		background: var(--hover);
 		color: var(--rubric);
 	}
 </style>

@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use axum::Json;
 use axum::extract::{Path as UrlPath, State};
-use bowerbird_core::ask::{self, Citation, Guide};
-use bowerbird_core::notebook::{Notebook, SourceKind};
+use maddylab_core::ask::{self, Citation, Guide};
+use maddylab_core::notebook::{Notebook, SourceKind};
 use serde::Serialize;
 
 use crate::chats::{PieceView, pieces};

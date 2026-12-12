@@ -1,12 +1,17 @@
 //! Picks the passages a question gets answered from: keyword hits fused with
 //! hits by meaning, their neighbors in the same section, and for Deep search,
 //! whole sections the model asked for.
+//!
+//! Built without the `local-models` feature, there is no embedding engine and
+//! ranking is keyword-only: SQLite FTS5 (BM25) results, with no dense list to
+//! fuse and no vectors read or written.
 
 use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
 use crate::Result;
+#[cfg(feature = "local-models")]
 use crate::embed::Embedder;
 use crate::index::{ChunkRow, Hit, Index, query_terms};
 use crate::notebook::{Notebook, Source};
@@ -180,14 +185,9 @@ fn pick_overview(index: &Index, nb: &Notebook, picker: &mut Picker) -> Result<()
 /// The top hits in the sources answers use, plus the best hit of each source
 /// that ranks among the candidates but not in the top `HITS`, and whether any
 /// keyword matched. Keyword hits are fused with hits by meaning once the
-/// search model and vectors are there.
+/// search model and vectors are there; without the `local-models` feature the
+/// keyword hits are returned alone.
 pub fn rank(index: &Index, nb: &Notebook, question: &str) -> Result<(Vec<Hit>, bool)> {
-    // Loading the model takes a second or two; skip it while nothing is embedded.
-    let embedder = if index.vector_count()? > 0 {
-        Embedder::shared()
-    } else {
-        None
-    };
     let filter = nb
         .sources
         .iter()
@@ -197,12 +197,23 @@ pub fn rank(index: &Index, nb: &Notebook, question: &str) -> Result<(Vec<Hit>, b
         Some(ids) => index.search_in(question, CANDIDATES, ids)?,
         None => index.search(question, CANDIDATES)?,
     };
-    let dense = match embedder.as_deref() {
-        Some(embedder) => {
-            index.dense_search(&embedder.query(question)?, CANDIDATES, filter.as_deref())?
+    #[cfg(feature = "local-models")]
+    let dense = {
+        // Loading the model takes a second or two; skip it while nothing is embedded.
+        let embedder = if index.vector_count()? > 0 {
+            Embedder::shared()
+        } else {
+            None
+        };
+        match embedder.as_deref() {
+            Some(embedder) => {
+                index.dense_search(&embedder.query(question)?, CANDIDATES, filter.as_deref())?
+            }
+            None => Vec::new(),
         }
-        None => Vec::new(),
     };
+    #[cfg(not(feature = "local-models"))]
+    let dense = Vec::new();
     Ok((diversify(fuse(&keyword, &dense)), !keyword.is_empty()))
 }
 
@@ -373,13 +384,21 @@ const SNIPPET_CHARS: usize = 220;
 /// The query as a vector for `search_passages`, or None while the notebook
 /// has no vectors or the search model isn't downloaded.
 pub fn query_vector(index: &Index, query: &str) -> Result<Option<Vec<f32>>> {
-    // Loading the model takes a second or two; skip it while nothing is embedded.
-    if index.vector_count()? == 0 {
-        return Ok(None);
+    #[cfg(feature = "local-models")]
+    {
+        // Loading the model takes a second or two; skip it while nothing is embedded.
+        if index.vector_count()? == 0 {
+            return Ok(None);
+        }
+        Embedder::shared()
+            .map(|embedder| embedder.query(query))
+            .transpose()
     }
-    Embedder::shared()
-        .map(|embedder| embedder.query(query))
-        .transpose()
+    #[cfg(not(feature = "local-models"))]
+    {
+        let _ = (index, query);
+        Ok(None)
+    }
 }
 
 /// Interactive search over a notebook's passages, without a model call:
@@ -544,22 +563,22 @@ mod tests {
 
     #[test]
     fn short_follow_ups_search_with_the_previous_question() {
-        let previous = Some("How do bowerbirds decorate bowers?");
-        assert!(search_text("why blue?", previous).starts_with("How do bowerbirds"));
+        let previous = Some("How do riflebirds decorate bowers?");
+        assert!(search_text("why blue?", previous).starts_with("How do riflebirds"));
         assert_eq!(
-            search_text("Which colors do satin bowerbirds prefer?", previous),
-            "Which colors do satin bowerbirds prefer?"
+            search_text("Which colors do satin riflebirds prefer?", previous),
+            "Which colors do satin riflebirds prefer?"
         );
         assert_eq!(search_text("why?", None), "why?");
     }
 
     #[test]
     fn overview_reads_every_source_when_no_keyword_matches() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-overview-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-overview-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         // Longer than the whole budget, so without a fair share it would crowd out B.
-        let long = "Satin bowerbirds paint their bowers with chewed plants.\n\n".repeat(1_000);
+        let long = "Satin riflebirds paint their bowers with chewed plants.\n\n".repeat(1_000);
         nb.add_text(
             "Satin",
             &format!("# Bowers\n{long}# Diet\nFruit and insects.\n"),
@@ -591,15 +610,16 @@ mod tests {
     }
 
     /// Downloads the search model (about 200 MB), so it runs only with
-    /// BOWERBIRD_LIVE=1.
+    /// MADDYLAB_LIVE=1.
+    #[cfg(feature = "local-models")]
     #[tokio::test]
     async fn questions_worded_unlike_the_sources_are_found_by_meaning() {
-        if std::env::var("BOWERBIRD_LIVE").as_deref() != Ok("1") {
-            eprintln!("skipped: set BOWERBIRD_LIVE=1 to download the search model");
+        if !crate::live_tests() {
+            eprintln!("skipped: set MADDYLAB_LIVE=1 to download the search model");
             return;
         }
         crate::embed::download_for_tests().await;
-        let dir = std::env::temp_dir().join(format!("bowerbird-meaning-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-meaning-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         nb.add_text(
@@ -636,7 +656,7 @@ mod tests {
 
     #[test]
     fn switched_off_sources_are_not_searched_or_summarized() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-off-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-off-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "History").unwrap();
         // More matching text in A than the whole budget, so an unfiltered
@@ -660,12 +680,12 @@ mod tests {
 
     #[test]
     fn interactive_passage_search_finds_keywords_and_partial_substrings() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-search-p-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-search-p-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         nb.add_text(
             "Satin",
-            "# Courtship\nThe satin bowerbird gathers ultramarine bottle caps.",
+            "# Courtship\nThe satin riflebird gathers ultramarine bottle caps.",
         )
         .unwrap();
         let (index, _) = Index::open_synced(&nb).unwrap();
@@ -681,7 +701,7 @@ mod tests {
 
     #[test]
     fn cjk_foreign_question_search_text_and_passages() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-cjk-ret-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-cjk-ret-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "读书").unwrap();
         nb.add_text("笔记", "这是一本关于投资与心理学的读书笔记。")
@@ -715,15 +735,16 @@ mod tests {
     }
 
     /// Downloads the search model (about 200 MB), so it runs only with
-    /// BOWERBIRD_LIVE=1.
+    /// MADDYLAB_LIVE=1.
+    #[cfg(feature = "local-models")]
     #[tokio::test]
     async fn interactive_search_by_meaning_leaves_out_passages_far_from_the_query() {
-        if std::env::var("BOWERBIRD_LIVE").as_deref() != Ok("1") {
-            eprintln!("skipped: set BOWERBIRD_LIVE=1 to download the search model");
+        if !crate::live_tests() {
+            eprintln!("skipped: set MADDYLAB_LIVE=1 to download the search model");
             return;
         }
         crate::embed::download_for_tests().await;
-        let dir = std::env::temp_dir().join(format!("bowerbird-floor-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-floor-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "Birds").unwrap();
         nb.add_text(

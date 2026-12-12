@@ -1,4 +1,4 @@
-// Client for bowerbird-server. Types mirror the server's JSON.
+// Client for maddylab-server. Types mirror the server's JSON.
 
 import { folderOf } from '#lib/drop.ts';
 
@@ -10,6 +10,23 @@ export type NotebookSummary = {
 	sources: Spine[];
 	/** Unix seconds. */
 	updated: number;
+};
+
+/** Something that finished in the background while the reader was elsewhere. */
+export type AppNotification = {
+	id: number;
+	title: string;
+	body: string;
+	/** Unix seconds. */
+	at: number;
+};
+
+/** The feed of one server process; ids start again at one after a restart. */
+export type NotificationFeed = {
+	boot: number;
+	/** The newest id the server has, even when the request filtered it out. */
+	latest: number;
+	notifications: AppNotification[];
 };
 
 export type SourceKind = 'pdf' | 'markdown' | 'text' | 'web' | 'docx' | 'epub' | 'youtube' | 'audio';
@@ -50,7 +67,12 @@ export type Notebook = {
 	skipped?: string[];
 	/** Embedding of new passages for search by meaning, until every passage has a vector. */
 	embedding?: Progress;
+	/** Background work that stopped with a problem, until it is forgotten. */
+	failures?: JobFailure[];
 };
+
+/** A background job that stopped, and why. */
+export type JobFailure = { what: string; problem: string };
 
 export type Citation = {
 	/** Source letter + passage number, e.g. "B12". */
@@ -93,6 +115,8 @@ export type Figure = {
 export type Reading = { chat: string; count: number; sources: string[] };
 
 export type ChatSummary = { id: string; title: string; turns: number; updated: number };
+/** How a saved conversation is laid out in an email. */
+export type MailFormat = 'markdown' | 'html' | 'plain';
 
 /** Overview of the sources and questions to start with. */
 export type Guide = { model: string; pieces: Piece[]; citations: Citation[]; questions: string[] };
@@ -189,6 +213,38 @@ export type OcrScript =
 	| 'telugu';
 export type ModelProfile = { name: string; model: string; thinking: Thinking };
 
+/** Google Drive connection state. Tokens and the client secret stay on the server. */
+export type GoogleConnection = { connected: boolean; account: string | null; expires_at: number | null };
+
+/** A Google Doc found in Drive. */
+export type GoogleDoc = {
+	id: string;
+	name: string;
+	modified_time: string | null;
+	/** The address the source is stored under. */
+	url: string;
+	/** Letter of the source already in this notebook. */
+	already: string | null;
+};
+
+export type EmailSecurity = 'starttls' | 'implicit' | 'none';
+
+/** SMTP settings. The password is never sent to the UI, only whether one is stored. */
+export type EmailSettings = {
+	host: string;
+	port: number;
+	security: EmailSecurity;
+	username: string;
+	from: string;
+	reply_to: string | null;
+	has_password: boolean;
+};
+
+export type DigestCadence = 'daily' | 'weekly';
+
+/** A scheduled email listing new chats and notes. Absent means off. */
+export type DigestSettings = { to: string; cadence: DigestCadence };
+
 export type Settings = {
 	chat_model: string;
 	default_model: string;
@@ -201,6 +257,9 @@ export type Settings = {
 	/** Search services that take a key. */
 	search_keys: Provider[];
 	model_server: string | null;
+	google: GoogleConnection | null;
+	email: EmailSettings | null;
+	digest: DigestSettings | null;
 };
 
 export type PassageHit = {
@@ -233,6 +292,19 @@ export type LibrarySearch = {
 export type Found = { title: string; url: string; snippet: string; already: string | null };
 export type Research = { queries: string[]; results: Found[] };
 
+/** An image result; only selected image bytes are fetched by the add endpoint. */
+export type ImageHit = {
+	title: string;
+	page_url: string;
+	image_url: string;
+	thumbnail_url: string;
+	width: number;
+	height: number;
+	source_domain: string;
+	license: string | null;
+	already: string | null;
+};
+
 export type Passage = {
 	section: string;
 	page_start: number | null;
@@ -252,7 +324,7 @@ export class ApiError extends Error {
 	}
 }
 
-const TOKEN_KEY = 'bowerbird-token';
+const TOKEN_KEY = 'maddylab-token';
 // Fallback for when sessionStorage is blocked: the token lasts for this page load.
 let pageToken = '';
 
@@ -275,7 +347,7 @@ export function takeTokenFromUrl(url: URL): string | null {
 
 // sessionStorage is per tab, so a notebook opened in a new tab starts without
 // the token. Open tabs of this origin hand it over on request.
-const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('bowerbird-token');
+const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('maddylab-token');
 tabs?.addEventListener('message', (e: MessageEvent) => {
 	if (e.data === 'ask' && token()) tabs.postMessage({ token: token() });
 	else if (typeof e.data?.token === 'string' && !token()) remember(e.data.token);
@@ -297,18 +369,41 @@ function borrowToken(): Promise<void> {
 }
 
 let borrowed = false;
+// Once this tab has traded its token for the cookie, reads carry no header, so
+// the service worker can cache them and replay them offline.
+let cookieSession = false;
+let cookieTrade: Promise<boolean> | null = null;
+
+/** Trades the tab's token for the server cookie once; false when there is none. */
+function tradeForCookie(): Promise<boolean> {
+	if (cookieSession) return Promise.resolve(true);
+	if (!token()) return Promise.resolve(false);
+	// Offline, a valid cookie from an earlier visit still opens the cache; a
+	// failed trade would only fall back to a bearer header the cache refuses.
+	if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(true);
+	cookieTrade ??= fetch('/api/login', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ password: token() })
+	})
+		.then((res) => (cookieSession = res.ok))
+		.catch(() => false);
+	return cookieTrade;
+}
 
 /** The bearer header, or null for a tab signed in with the server's cookie instead. */
 async function authorization(): Promise<string | null> {
+	if (await tradeForCookie()) return null;
 	if (!token() && !borrowed) {
 		borrowed = true;
 		await borrowToken();
+		if (await tradeForCookie()) return null;
 	}
 	return token() ? `Bearer ${token()}` : null;
 }
 
 /** Fired when the server refuses this tab's token or sign-in; the layout then asks for the password. */
-export const SIGN_IN_EVENT = 'bowerbird-sign-in';
+export const SIGN_IN_EVENT = 'maddylab-sign-in';
 let refused = false;
 export const signInNeeded = () => refused;
 
@@ -335,11 +430,18 @@ async function failure(res: Response): Promise<ApiError> {
 	return new ApiError(res.status, message);
 }
 
-async function fetchApi(path: string, init: RequestInit = {}): Promise<Response> {
+async function fetchApi(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
 	const headers = new Headers(init.headers);
 	const auth = await authorization();
 	if (auth) headers.set('Authorization', auth);
-	const res = await fetch(`/api${path}`, { ...init, headers });
+	let res = await fetch(`/api${path}`, { ...init, headers });
+	if (res.status === 401 && cookieSession && token() && retry) {
+		// The cookie can go stale after a server restart. Trade the token again,
+		// once, before asking the reader to sign in.
+		cookieSession = false;
+		cookieTrade = null;
+		return fetchApi(path, init, false);
+	}
 	if (!res.ok) throw await failure(res);
 	return res;
 }
@@ -362,13 +464,27 @@ const source = (slug: string, id: string) => `${nb(slug)}/sources/${encodeURICom
 
 export const api = {
 	/** Sets the cookie that keeps this browser signed in. */
-	signIn: (password: string) => post<void>('/login', { password }),
+	signIn: async (password: string) => {
+		await post<void>('/login', { password });
+		// Keep the new token for this tab, and treat the cookie as already set,
+		// so the next request does not trade a stale token and wait a second.
+		remember(password);
+		cookieSession = true;
+		cookieTrade = Promise.resolve(true);
+	},
 	notebooks: () => request<NotebookSummary[]>('/notebooks'),
+	notifications: (after: number) => request<NotificationFeed>(`/notifications?after=${after}`),
 	notebook: (slug: string) => request<Notebook>(nb(slug)),
 	chats: (slug: string) => request<ChatSummary[]>(`${nb(slug)}/chats`),
 	turns: (slug: string, chat: string) => request<Turn[]>(`${nb(slug)}/chats/${encodeURIComponent(chat)}`),
 	exportChat: async (slug: string, chat: string) =>
 		(await fetchApi(`${nb(slug)}/chats/${encodeURIComponent(chat)}/export`)).blob(),
+	/** Sends a saved conversation; `to` may hold several addresses. */
+	emailChat: (slug: string, chat: string, to: string, format: MailFormat) =>
+		post<{ sent: boolean }>(`${nb(slug)}/chats/${encodeURIComponent(chat)}/email`, {
+			to,
+			format
+		}),
 	deleteChat: (slug: string, chat: string) =>
 		request<void>(`${nb(slug)}/chats/${encodeURIComponent(chat)}`, { method: 'DELETE' }),
 	searchLibrary: (q: string) => request<LibrarySearch>(`/search?q=${encodeURIComponent(q)}`),
@@ -397,9 +513,8 @@ export const api = {
 		count: number,
 		difficulty: Difficulty,
 		topic: string,
-		describe = '',
-		format: AudioFormat = 'deep-dive'
-	) => post<StudySet>(`${nb(slug)}/studio`, { kind, count, difficulty, topic, describe, format }),
+		describe = ''
+	) => post<StudySet>(`${nb(slug)}/studio`, { kind, count, difficulty, topic, describe }),
 	studyAudio: async (slug: string, id: string) =>
 		(await fetchApi(`${nb(slug)}/studio/${encodeURIComponent(id)}/audio`)).blob(),
 	deleteStudy: (slug: string, id: string) =>
@@ -438,8 +553,25 @@ export const api = {
 		keys?: Record<string, string>;
 		search?: SearchSettings;
 		model_server?: string;
+		google?: { client_id?: string; client_secret?: string };
+		/** An empty password keeps the stored one; an empty host or sender clears the block. */
+		email?: {
+			host?: string;
+			port?: number;
+			security?: EmailSecurity;
+			username?: string;
+			password?: string;
+			from?: string;
+			reply_to?: string;
+		};
+		/** An empty recipient list turns the digest off. */
+		digest?: { to?: string; cadence?: DigestCadence };
 	}) => send<Settings>('PUT', '/settings', update),
 	testModel: () => request<{ provider: string }>('/settings/test', { method: 'POST' }),
+	/** Sends one fixed message through the configured SMTP server. */
+	testEmail: () => request<{ to: string }>('/settings/email/test', { method: 'POST' }),
+	googleStart: () => request<{ url: string }>('/settings/google/start'),
+	disconnectGoogle: () => request<Settings>('/settings/google/disconnect', { method: 'POST' }),
 	addFiles: (slug: string, files: File[]) => {
 		const form = new FormData();
 		for (const file of files) {
@@ -450,6 +582,20 @@ export const api = {
 		return request<Notebook>(`${nb(slug)}/sources/file`, { method: 'POST', body: form });
 	},
 	addUrl: (slug: string, url: string) => post<Notebook>(`${nb(slug)}/sources/url`, { url }),
+	/** Finds Google Docs by name; `already` marks the ones this notebook has. */
+	gdocSearch: (slug: string, q: string) =>
+		request<{ docs: GoogleDoc[] }>(`${nb(slug)}/sources/gdoc?q=${encodeURIComponent(q)}`),
+	/** Searches image metadata; image bytes are fetched only by addImage. */
+	imageSearch: (slug: string, q: string, license?: string) => {
+		const params = new URLSearchParams({ q });
+		if (license) params.set('license', license);
+		return request<{ images: ImageHit[] }>(`${nb(slug)}/images/search?${params}`);
+	},
+	addImage: (slug: string, image: { image_url: string; page_url: string; title: string; alt?: string; license?: string }) =>
+		post<Notebook>(`${nb(slug)}/images`, image),
+	/** Adds a Doc by its id or its Docs link. */
+	addGdoc: (slug: string, doc: { id?: string; url?: string }) =>
+		post<Notebook>(`${nb(slug)}/sources/gdoc`, doc),
 	research: (slug: string, question: string) => post<Research>(`${nb(slug)}/research`, { question }),
 	addText: (slug: string, title: string, text: string) => post<Notebook>(`${nb(slug)}/sources/text`, { title, text })
 };
@@ -569,10 +715,9 @@ export function createStudyStream(
 	difficulty: Difficulty,
 	topic: string,
 	describe = '',
-	format: AudioFormat = 'deep-dive',
 	on: StudyStreamHandlers
 ): Promise<void> {
-	return stream(`${nb(slug)}/studio/stream`, { kind, count, difficulty, topic, describe, format }, (event, payload) => {
+	return stream(`${nb(slug)}/studio/stream`, { kind, count, difficulty, topic, describe }, (event, payload) => {
 		if (event === 'stage') on.stage?.(payload);
 		else if (event === 'thinking') on.thinking?.(payload);
 		else if (event === 'done') on.done(payload);
@@ -583,10 +728,10 @@ export function createStudyStream(
 /** A sentence for the page when a request fails. */
 export function describe(error: unknown): string {
 	if (error instanceof ApiError && error.status === 401) {
-		return 'This page needs the access token. Open Bowerbird from the link bowerbird-server printed when it started.';
+		return 'This page needs the access token. Open MaddyLab from the link maddylab-server printed when it started.';
 	}
 	if (error instanceof ApiError) return error.message;
-	return 'Bowerbird’s server isn’t answering. Check that bowerbird-server is running.';
+	return 'MaddyLab’s server isn’t answering. Check that maddylab-server is running.';
 }
 
 /** Passage number from a citation label: "B12" -> 12. */

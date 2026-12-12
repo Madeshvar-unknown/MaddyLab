@@ -5,7 +5,6 @@ import { goto } from '$app/navigation';
 import {
 	api,
 	createStudyStream,
-	type AudioFormat,
 	type Difficulty,
 	type StudyKind,
 	type StudySet,
@@ -77,8 +76,7 @@ export class StudyRuns {
 		count: number,
 		difficulty: Difficulty,
 		topic: string,
-		collect = '',
-		format: AudioFormat = 'deep-dive'
+		collect = ''
 	) => {
 		const notices = this.#notices;
 		this.writing.push({ kind, detail: '', thought: { text: '', shown: false } });
@@ -107,7 +105,7 @@ export class StudyRuns {
 		// An object, because TypeScript does not follow what the handlers assign to a plain variable.
 		const outcome: { set: StudySet | null; error: string | null } = { set: null, error: null };
 		try {
-			await createStudyStream(this.#slug(), kind, count, difficulty, topic, collect, format, {
+			await createStudyStream(this.#slug(), kind, count, difficulty, topic, collect, {
 				stage: (s) => {
 					phase = s.stage;
 					run.detail = statusLine();

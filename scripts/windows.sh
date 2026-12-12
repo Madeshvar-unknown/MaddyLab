@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-builds the Windows app from Linux with cargo-xwin into a portable
-# folder, dist/bowerbird-windows: Bowerbird.exe, DirectML.dll (onnxruntime's
+# folder, dist/maddylab-windows: MaddyLab.exe, DirectML.dll (onnxruntime's
 # GPU backend, loaded at run time), pdfium\pdfium.dll, and the licenses.
 # Needs cargo-xwin, clang, lld and llvm.
 set -euo pipefail
@@ -14,7 +14,7 @@ export CARGO_TARGET_DIR="$ROOT/target/xwin"
 # could change the build.
 export XWIN_SDK_VERSION="${XWIN_SDK_VERSION:-10.0.26100}"
 export XWIN_CRT_VERSION="${XWIN_CRT_VERSION:-14.44.17.14}"
-OUT="$ROOT/dist/bowerbird-windows"
+OUT="$ROOT/dist/maddylab-windows"
 
 # tauri.conf.json lists vendor/pdfium/lib as a resource, which must exist to build.
 [ -d "$ROOT/vendor/pdfium/lib" ] || "$ROOT/scripts/fetch-pdfium.sh"
@@ -33,7 +33,7 @@ ui/node_modules/.bin/tauri build --config crates/desktop/tauri.conf.json \
 
 rm -rf "$OUT"
 mkdir -p "$OUT/pdfium"
-cp "$CARGO_TARGET_DIR/$TARGET/release/bowerbird-desktop.exe" "$OUT/Bowerbird.exe"
+cp "$CARGO_TARGET_DIR/$TARGET/release/maddylab-desktop.exe" "$OUT/MaddyLab.exe"
 # ort downloads onnxruntime per target into its cache; DirectML.dll ships beside it.
 DML="$(find "${XDG_CACHE_HOME:-$HOME/.cache}" -path "*/dfbin/$TARGET/*" -name DirectML.dll | head -1)"
 [ -n "$DML" ] || { echo "DirectML.dll not found in the ort cache" >&2; exit 1; }

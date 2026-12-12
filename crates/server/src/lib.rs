@@ -3,16 +3,24 @@
 //! as the cookie a sign-in sets.
 
 mod chats;
+pub mod digest;
+#[cfg(feature = "local-models")]
 mod embedding;
+mod google;
 mod guide;
+mod jobs;
 mod notebooks;
 mod notes;
+pub mod notify;
+mod openapi;
 mod research;
+#[cfg(feature = "local-models")]
 mod scans;
 mod settings;
 mod sources;
 mod speech;
 mod studio;
+mod throttle;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,17 +33,17 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use bowerbird_core::ask::{self, SharedSettings};
-use bowerbird_core::index::Index;
-use bowerbird_core::notebook::Notebook;
-use bowerbird_core::retrieve::{self, Context};
-use bowerbird_core::settings::Settings;
-use bowerbird_core::web;
+use maddylab_core::ask::{self, SharedSettings};
+use maddylab_core::index::Index;
+use maddylab_core::notebook::Notebook;
+use maddylab_core::retrieve::{self, Context};
+use maddylab_core::secrets::Secrets;
+use maddylab_core::settings::Settings;
+use maddylab_core::web;
 use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
 
 use chats::usable_sources;
-use speech::Progress;
 
 /// File the UI build writes as its single-page-app entry point.
 pub const UI_SHELL: &str = "200.html";
@@ -48,10 +56,16 @@ pub struct Config {
     /// Where Settings saves, and what it holds at startup.
     pub settings_path: PathBuf,
     pub settings: Settings,
+    /// Where secrets go: the OS keychain, or the plaintext file when there is
+    /// none. Passed in so a test never reaches the user's real credentials.
+    pub secrets: Secrets,
     /// Whether a link added through the API may point at this machine or its
     /// local network. The listening address can't decide this: behind a
     /// reverse proxy every request arrives from loopback.
     pub private_links: bool,
+    /// What finished in the background. Shared with the digest loop and the
+    /// desktop app, which may ask the window for attention.
+    pub notifications: notify::Notifications,
 }
 
 /// Largest request body any API route takes: one uploaded file with its form
@@ -73,16 +87,30 @@ struct AppState {
     locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     settings: SharedSettings,
     settings_path: Arc<PathBuf>,
-    /// Recordings and transcriptions under way, by "slug/studio/id" or
-    /// "slug/sources/id", with how far each got.
-    jobs: Arc<Mutex<HashMap<String, Progress>>>,
+    /// Where saving Settings puts provider keys, the SMTP password and Google
+    /// tokens.
+    secrets: Secrets,
+    /// Google sign-ins that started but haven't come back yet, by `state`.
+    oauth: Arc<google::Pendings>,
+    /// Recordings, transcriptions and other background work, by "slug/..."
+    /// key, with how far each got and the failures still worth showing.
+    jobs: Arc<jobs::Jobs>,
     /// Held by the recording, transcription, or OCR that is running: each
     /// one uses every core.
+    #[cfg(feature = "local-models")]
     speech: Arc<tokio::sync::Mutex<()>>,
     /// Held by the notebook whose chunks are being embedded.
+    #[cfg(feature = "local-models")]
     embedding: Arc<tokio::sync::Mutex<()>>,
     /// Where links added through the API may be fetched from.
     reach: web::Reach,
+    /// When the last email test went out, so one reader can't hammer an SMTP
+    /// server through the endpoint.
+    email_tests: Arc<Mutex<Option<std::time::Instant>>>,
+    /// What the costly route classes have left of their allowances.
+    limits: Arc<throttle::Limits>,
+    /// What finished in the background, for a page that polls.
+    notifications: notify::Notifications,
 }
 
 impl AppState {
@@ -105,27 +133,41 @@ pub fn router(config: Config) -> Router {
         locks: Arc::default(),
         settings: Arc::new(RwLock::new(config.settings)),
         settings_path: Arc::new(config.settings_path),
+        secrets: config.secrets,
+        oauth: Arc::default(),
         jobs: Arc::default(),
+        #[cfg(feature = "local-models")]
         speech: Arc::default(),
+        #[cfg(feature = "local-models")]
         embedding: Arc::default(),
         reach: if config.private_links {
             web::Reach::Any
         } else {
             web::Reach::Public
         },
+        email_tests: Arc::default(),
+        limits: Arc::default(),
+        notifications: config.notifications,
     };
-    let api = Router::new()
+    // One route tree, mounted at `/api/v1` for new clients and at `/api` so
+    // the existing UI keeps working. Both mounts share the same state.
+    let v1 = Router::new()
         .route(
             "/settings",
             get(settings::get_settings).put(settings::put_settings),
         )
         .route("/settings/test", post(settings::test_model))
+        .route("/settings/email/test", post(settings::test_email))
         .route("/settings/models", get(settings::list_models))
+        .route("/settings/google/start", get(google::start))
+        .route("/settings/google/disconnect", post(google::disconnect))
+        .route("/notifications", get(notify::list))
         .route("/search", get(notebooks::search_library))
         .route(
             "/notebooks",
             get(notebooks::list_notebooks).post(notebooks::create_notebook),
         )
+        .route("/notebooks/import", post(notebooks::import_notebook))
         .route(
             "/notebooks/{slug}",
             get(notebooks::notebook)
@@ -133,6 +175,9 @@ pub fn router(config: Config) -> Router {
                 .delete(notebooks::delete_notebook),
         )
         .route("/notebooks/{slug}/search", get(notebooks::search_notebook))
+        .route("/notebooks/{slug}/summary", get(notebooks::facts))
+        .route("/notebooks/{slug}/recent", get(notebooks::recent))
+        .route("/notebooks/{slug}/sync", get(notebooks::sync))
         .route("/notebooks/{slug}/bibtex", get(notebooks::export_bibtex))
         .route("/notebooks/{slug}/export", get(notebooks::export_notebook))
         .route(
@@ -151,6 +196,13 @@ pub fn router(config: Config) -> Router {
         .route(
             "/notebooks/{slug}/chats/{id}/export",
             get(chats::export_chat),
+        )
+        .route(
+            "/notebooks/{slug}/chats/{id}/email",
+            post(chats::email_chat).layer(middleware::from_fn_with_state(
+                (state.limits.clone(), throttle::Limit::Email),
+                throttle::throttle,
+            )),
         )
         .route(
             "/notebooks/{slug}/guide",
@@ -201,9 +253,41 @@ pub fn router(config: Config) -> Router {
             post(studio::record_attempt),
         )
         .route("/notebooks/{slug}/ask", post(chats::ask_question))
+        .route(
+            "/notebooks/{slug}/quick-ask",
+            post(chats::quick_ask_question)
+                .layer(DefaultBodyLimit::max(chats::QUICK_ASK_BODY_LIMIT))
+                .layer(middleware::from_fn_with_state(
+                    (state.limits.clone(), throttle::Limit::QuickAsk),
+                    throttle::throttle,
+                )),
+        )
         .route("/notebooks/{slug}/sources/file", post(sources::add_files))
         .route("/notebooks/{slug}/sources/url", post(sources::add_url))
+        .route(
+            "/notebooks/{slug}/sources/gdoc",
+            get(sources::search_gdocs).post(sources::add_gdoc).layer(
+                middleware::from_fn_with_state(
+                    (state.limits.clone(), throttle::Limit::Drive),
+                    throttle::throttle,
+                ),
+            ),
+        )
         .route("/notebooks/{slug}/sources/text", post(sources::add_text))
+        .route(
+            "/notebooks/{slug}/images/search",
+            get(sources::search_images).layer(middleware::from_fn_with_state(
+                (state.limits.clone(), throttle::Limit::Images),
+                throttle::throttle,
+            )),
+        )
+        .route(
+            "/notebooks/{slug}/images",
+            post(sources::add_image).layer(middleware::from_fn_with_state(
+                (state.limits.clone(), throttle::Limit::Images),
+                throttle::throttle,
+            )),
+        )
         .route(
             "/notebooks/{slug}/sources/{id}/file",
             get(sources::source_file),
@@ -222,10 +306,18 @@ pub fn router(config: Config) -> Router {
         )
         .layer(DefaultBodyLimit::max(UPLOAD_LIMIT))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_token))
+        // Google sends the browser here directly, so the request carries no
+        // bearer header. The single-use `state` in the query proves the
+        // sign-in started on this server, and PKCE lets only this server
+        // exchange the code; nothing is exposed either way.
+        .route("/settings/google/callback", get(google::callback))
+        // The document describes no secret, so a phone can read it before it
+        // has the token. It is registered after the auth layer for that reason.
+        .route("/openapi.json", get(openapi::document))
         .route("/login", post(sign_in))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "No such API route.".into()) })
         .with_state(state);
-    let app = Router::new().nest("/api", api);
+    let app = Router::new().nest("/api/v1", v1.clone()).nest("/api", v1);
     match config.ui_dir {
         Some(dir) => {
             // The single-page app's shell; it routes every unknown path itself.
@@ -251,12 +343,25 @@ pub fn new_token() -> String {
         .collect()
 }
 
-const SESSION_COOKIE: &str = "bowerbird_session";
+/// A fixed token instead of a fresh one per start. It is also the password the
+/// sign-in page asks for; the older `STUDYBOT_TOKEN` still works.
+pub const TOKEN_ENV: &str = "MADDYLAB_TOKEN";
+const LEGACY_TOKEN_ENV: &str = "STUDYBOT_TOKEN";
+
+/// The token named in the environment, if any. An empty one counts as unset.
+pub fn token_from_env() -> Option<String> {
+    maddylab_core::env_var(&[TOKEN_ENV, LEGACY_TOKEN_ENV])
+        .and_then(|value| value.into_string().ok())
+        .filter(|token| !token.trim().is_empty())
+}
+
+const SESSION_COOKIE: &str = "maddylab_session";
 const SESSION_SECONDS: u32 = 30 * 24 * 60 * 60;
 
 fn session_for(token: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(format!("bowerbird session {token}"))
+    // The domain string keeps this hash from ever matching the token itself.
+    Sha256::digest(format!("maddylab session {token}"))
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -268,7 +373,11 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|c| c.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='))
+        .find_map(|c| {
+            let pair = c.trim();
+            let value = pair.strip_prefix(SESSION_COOKIE)?.strip_prefix('=')?;
+            Some(value)
+        })
 }
 
 async fn require_token(State(state): State<AppState>, request: Request, next: Next) -> Response {
@@ -335,16 +444,16 @@ impl IntoResponse for ApiError {
     }
 }
 
-impl From<bowerbird_core::Error> for ApiError {
-    fn from(e: bowerbird_core::Error) -> Self {
+impl From<maddylab_core::Error> for ApiError {
+    fn from(e: maddylab_core::Error) -> Self {
         let status = match &e {
-            bowerbird_core::Error::Invalid(_) | bowerbird_core::Error::Pdf(_) => {
+            maddylab_core::Error::Invalid(_) | maddylab_core::Error::Pdf(_) => {
                 StatusCode::BAD_REQUEST
             }
-            bowerbird_core::Error::Http(_) | bowerbird_core::Error::Model(_) => {
+            maddylab_core::Error::Http(_) | maddylab_core::Error::Model(_) => {
                 StatusCode::BAD_GATEWAY
             }
-            bowerbird_core::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
+            maddylab_core::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
                 StatusCode::NOT_FOUND
             }
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -376,7 +485,7 @@ fn too_large() -> ApiError {
     ApiError(
         StatusCode::PAYLOAD_TOO_LARGE,
         format!(
-            "That's more than Bowerbird takes in one request ({} MB).",
+            "That's more than MaddyLab takes in one request ({} MB).",
             UPLOAD_LIMIT >> 20
         ),
     )
@@ -406,7 +515,7 @@ async fn blocking<T: Send + 'static>(
 /// Any such name will do: a folder someone copied needn't look like a new slug.
 fn notebook_dir(library: &Path, slug: &str) -> ApiResult<PathBuf> {
     let dir = library.join(slug);
-    if bowerbird_core::notebook::plain_file_name(slug) && dir.join("notebook.toml").exists() {
+    if maddylab_core::notebook::plain_file_name(slug) && dir.join("notebook.toml").exists() {
         Ok(dir)
     } else {
         Err(ApiError(
@@ -437,7 +546,7 @@ fn write_json(path: &Path, value: &impl Serialize) -> ApiResult<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, raw)
         .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| bowerbird_core::Error::from(e).into())
+        .map_err(|e| maddylab_core::Error::from(e).into())
 }
 
 fn open_notebook(state: &AppState, slug: &str) -> ApiResult<Notebook> {

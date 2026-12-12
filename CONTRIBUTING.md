@@ -14,7 +14,7 @@ the built UI:
 
 ```sh
 scripts/fetch-pdfium.sh
-export BOWERBIRD_PDFIUM_DIR="$PWD/vendor/pdfium/lib"
+export MADDYLAB_PDFIUM_DIR="$PWD/vendor/pdfium/lib"
 npm --prefix ui ci && npm --prefix ui run build
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -29,7 +29,7 @@ pull requests. Run them when you change answering, citations or the UI.
 ## Guidelines
 
 - One change per pull request, with tests where the code around it has them.
-- Bowerbird works with every model provider genai supports, so prompts and
+- MaddyLab works with every model provider genai supports, so prompts and
   features stay provider-neutral.
 - A new dependency needs a license that `cargo deny` accepts (`deny.toml`).
 - Contributions are licensed under the project's [MIT license](LICENSE).

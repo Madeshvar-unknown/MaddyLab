@@ -218,7 +218,7 @@
 	}
 </script>
 
-<svelte:head><title>{set ? `${set.title} · Bowerbird` : 'Bowerbird'}</title></svelte:head>
+<svelte:head><title>{set ? `${set.title} · MaddyLab` : 'MaddyLab'}</title></svelte:head>
 
 <div class="page">
 	<nav class="head">
@@ -302,6 +302,12 @@
 		font-style: normal;
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.poster {
 		margin-top: 2.5rem;

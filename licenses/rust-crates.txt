@@ -1,4 +1,4 @@
-Rust crates compiled into Bowerbird, with their licenses.
+Rust crates compiled into MaddyLab, with their licenses.
 
 ==============================================================================
 BSD Zero Clause License (0BSD)
@@ -15580,11 +15580,11 @@ SOFTWARE.
 
 ==============================================================================
 MIT License (MIT)
-bowerbird 0.1.5
-bowerbird-core 0.1.5
-bowerbird-desktop 0.1.5
-bowerbird-server 0.1.5
-bowerbird-speech 0.1.5
+maddylab 0.1.5
+maddylab-core 0.1.5
+maddylab-desktop 0.1.5
+maddylab-server 0.1.5
+maddylab-speech 0.1.5
 block2 0.6.2
 dlopen2 0.8.2
 dlopen2_derive 0.4.3

@@ -1,12 +1,18 @@
 [package]
-name = "bowerbird"
+name = "maddylab"
 version = "0.2.1"
 edition = "2024"
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# The default build searches by keyword; `--features local-models` adds the
+# on-device search model, OCR, transcription, and text-to-speech.
+default = []
+local-models = ["maddylab-core/local-models"]
+
 [dependencies]
-bowerbird-core = { version = "0.2.1", path = "../core" }
+maddylab-core = { version = "0.2.1", path = "../core" }
 clap = { version = "4.6", features = ["derive"] }
 genai = "=0.7.5"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }

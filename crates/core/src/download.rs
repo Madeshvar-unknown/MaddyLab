@@ -60,7 +60,7 @@ pub async fn files(
         if format!("{:x}", hash.finalize()) != sha256 {
             tokio::fs::remove_file(&part).await?;
             return Err(Error::Http(format!(
-                "{file} arrived different from the file Bowerbird expects, so it was discarded. Try again."
+                "{file} arrived different from the file MaddyLab expects, so it was discarded. Try again."
             )));
         }
         tokio::fs::rename(&part, &path).await?;
@@ -93,9 +93,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_download_is_kept_only_with_the_expected_bytes() {
-        let body = "satin bowerbird, regent bowerbird";
+        let body = "satin riflebird, regent riflebird";
         let base = serve(body).await;
-        let dir = std::env::temp_dir().join(format!("bowerbird-download-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-download-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let expected = format!("{:x}", Sha256::digest(body));
         files(&dir, &base, &[("birds.txt", &expected)], |_, _| {})

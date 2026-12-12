@@ -138,7 +138,7 @@
 	</li>
 {/snippet}
 
-<svelte:head><title>{set ? `${set.title} · Bowerbird` : 'Bowerbird'}</title></svelte:head>
+<svelte:head><title>{set ? `${set.title} · MaddyLab` : 'MaddyLab'}</title></svelte:head>
 
 <div class="page">
 	<nav class="head">
@@ -200,7 +200,7 @@
 					<span class="long">{trail(selectedNode).slice(1).slice(-2).join(' › ') || selectedNode.node.title}</span>
 					<span class="short">{selectedNode.node.title}</span>
 				</span>
-				<button class="primary" onclick={() => askAbout(selectedNode)}>Ask about this</button>
+				<button class="btn btn-primary" onclick={() => askAbout(selectedNode)}>Ask about this</button>
 			</div>
 		{/if}
 	{/if}
@@ -243,6 +243,12 @@
 		font-style: normal;
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	h1 {
 		margin: 3rem 0 0.5rem;
@@ -318,6 +324,7 @@
 		padding: 0.85rem 2rem calc(0.85rem + env(safe-area-inset-bottom));
 		border-top: 1px solid var(--line);
 		background: var(--raised);
+		box-shadow: 0 -8px 24px -16px rgb(0 0 0 / 0.35);
 	}
 	.trail {
 		min-width: 0;
@@ -325,16 +332,6 @@
 		font-style: italic;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.primary {
-		flex: none;
-		padding: calc(0.5rem - var(--cap-lift)) 1rem calc(0.5rem + var(--cap-lift));
-		border: 1px solid var(--rubric);
-		border-radius: 4px;
-		background: var(--rubric);
-		color: var(--on-accent);
-		font-weight: 600;
-		cursor: pointer;
 	}
 	.outline,
 	.short {

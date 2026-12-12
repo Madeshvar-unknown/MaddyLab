@@ -31,31 +31,44 @@
 		border: 0;
 	}
 	legend {
-		margin-bottom: 0.4rem;
+		margin-bottom: 0.45rem;
 		padding: 0;
 		font-size: var(--t-xs);
 		font-style: italic;
 		color: var(--ink-2);
 	}
 	.options {
-		display: flex;
+		display: inline-flex;
 		flex-wrap: wrap;
-		gap: 0.4rem 1.1rem;
+		gap: 2px;
+		padding: 3px;
+		border: 1px solid var(--line);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
 	}
 	label {
-		font-size: var(--t-s);
+		padding: 0.32rem 0.7rem;
+		border-radius: 4px;
+		font-size: var(--t-xs);
 		color: var(--ink-2);
+		white-space: nowrap;
 		cursor: pointer;
+		transition:
+			background-color var(--dur) var(--ease),
+			color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
+	}
+	label:hover {
+		color: var(--ink);
 	}
 	label.on {
+		background: var(--raised);
 		color: var(--ink);
-		text-decoration: underline;
-		text-decoration-color: var(--rubric);
-		text-decoration-thickness: 1.5px;
-		text-underline-offset: 0.3em;
+		font-weight: 600;
+		box-shadow: var(--shadow-1);
 	}
 	label:has(:focus-visible) {
 		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+		outline-offset: 1px;
 	}
 </style>

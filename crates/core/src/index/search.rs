@@ -791,7 +791,7 @@ mod tests {
     /// its rows, which no scoring loop can beat. Run by hand, optimized:
     ///
     /// ```text
-    /// cargo test -p bowerbird-core --release --lib -- --ignored vector_search_at_scale --nocapture
+    /// cargo test -p maddylab-core --release --lib -- --ignored vector_search_at_scale --nocapture
     /// ```
     #[test]
     #[ignore = "a benchmark: writes about 2 GB and takes a few minutes"]

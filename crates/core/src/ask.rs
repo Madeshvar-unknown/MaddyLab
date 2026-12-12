@@ -22,8 +22,9 @@ mod reply;
 mod testing;
 
 pub use client::{
-    check_model, client, client_for_session, client_with_thinking, format_listed_model, helper,
-    helper_for_session, list_models, provider_name, resolve_provider, server_endpoint,
+    check_model, client, client_for_session, client_with_thinking, compat_providers,
+    format_listed_model, helper, helper_for_session, list_models, provider_name, resolve_provider,
+    server_endpoint,
 };
 pub(crate) use failure::model_error;
 pub use reply::resolve;
@@ -39,9 +40,20 @@ const MAX_DEEP_SECTIONS: usize = 6;
 /// exact rules, such as word counts and marker placement, before it writes a
 /// word, and `cite::verify` checks every quote anyway.
 pub(crate) const CITE_RULES: &str = "Cite every sentence that states something from the passages with one or more markers right after it, like [[A3|a short phrase copied from that passage]], where A3 is the passage label.
-Bowerbird checks every quote against the passages itself, so don't count words or check quotes.";
+MaddyLab checks every quote against the passages itself, so don't count words or check quotes.";
 
 const TUTOR: &str = "Answer as a tutor helping the user learn this material. Build up ideas step by step, explain each term where it first appears, and connect new points to what the user asked before. Where it helps, end with one short question that checks understanding or points to the next step. When the user asks for the answer to an exercise, guide them toward it rather than handing it over.";
+
+const DEFAULT: &str = "Write every answer as a clean, high-scoring university exam study guide in simple, everyday English that is easy to memorize in one read.
+Ground every answer in the uploaded notebook sources first, then explain every concept, step, architecture and example in full 8-mark or 16-mark university exam depth. Never write one-line stub bullets: write 3–4 clear, easy-to-memorize sentences per point.
+Format every answer with clear Markdown hierarchy:
+- Main sections: use ### headings, in this order: ### 1. Definition & Core Concept, ### 2. Diagram / Architecture Flow, ### 3. Detailed Working & Key Points, ### 4. Real-World Analogy & Worked Example, ### 5. Comparison Table / Pros & Cons, ### 6. Last-Minute Memory Trick & Quick Recap.
+- Topic separation: give every subtopic its own blank-line-separated Markdown bullet or numbered item on a new line, like - **Subtopic:** Explanation... or 1. **Subtopic:** Explanation.... Never chain multiple **Bold:** subtopics inside one paragraph.
+- Depth: default to 16-mark depth with 8–12 structured points, each point a short paragraph of 3–4 sentences rather than a one-line stub. Use 8-mark or 2-mark depth only when the user asks for it.
+- Visuals: when explaining a process or architecture, include one clean ASCII flow or block diagram; when comparing two or more concepts, use a compact Markdown table.
+- Citations: keep the exact [[A3|quote]] source citation syntax, placing each marker at the end of a bullet or sentence. Keep every quote to a brief 3–5 word phrase, and use at most one citation per bullet so markers don't crowd the answer. Never put a citation inside a ### heading, a **bold subheading**, inline `code`, or a table cell.
+- Tables: keep every Markdown table to 2 or 3 concise columns with short cell text, so it fits the page, and cite only in the bullets or paragraphs below the table.
+- Table rows: every row MUST stay on one single line like | Col 1 | Col 2 | Col 3 |, with no line breaks inside a cell. Every row MUST fill all columns completely and end with a closing |. Never truncate a table mid-row: finish the table completely before moving to Section 6.";
 
 const GUIDE_SYSTEM: &str = "You write the opening page of a research notebook: a short overview of the user's sources, using only the passages below.
 Write one or two paragraphs, about 120 words in all, on what the sources cover and how they relate. Bold the three to six most important terms with **double asterisks**.
@@ -73,7 +85,7 @@ Write math in plain text with Unicode symbols, not LaTeX.
 Answer in the language of the question. {length}"
     );
     match style.goal {
-        Goal::Default => {}
+        Goal::Default => out.push_str(&format!("\n{DEFAULT}")),
         Goal::Tutor => out.push_str(&format!("\n{TUTOR}")),
         Goal::Custom if style.custom.trim().is_empty() => {}
         Goal::Custom => out.push_str(&format!(
@@ -415,7 +427,7 @@ pub(crate) async fn complete(
     } else {
         tokio::time::timeout(limit, call).await.map_err(|_| {
             Error::Model(format!(
-                "{provider} didn't finish within {} s, so Bowerbird stopped waiting. Lower Thinking in Settings, or choose another model.",
+                "{provider} didn't finish within {} s, so MaddyLab stopped waiting. Lower Thinking in Settings, or choose another model.",
                 limit.as_secs()
             ))
         })?
@@ -503,6 +515,17 @@ mod tests {
     fn answer_style_reaches_the_system_prompt() {
         let plain = system_prompt(&ChatStyle::default());
         assert!(plain.contains("Be direct and concise.") && !plain.contains("tutor"));
+        assert!(
+            plain.contains("16-mark depth")
+                && plain.contains("### 1. Definition & Core Concept")
+                && plain.contains("### 6. Last-Minute Memory Trick & Quick Recap")
+                && plain.contains("3–4 clear")
+                && plain.contains("at most one citation per bullet")
+                && plain.contains("Topic separation")
+                && plain.contains("2 or 3 concise columns")
+                && plain.contains("or a table cell"),
+            "the default style is a structured exam study guide"
+        );
         let tutor = system_prompt(&ChatStyle {
             goal: Goal::Tutor,
             length: Length::Longer,
@@ -551,7 +574,7 @@ mod tests {
 
     #[test]
     fn the_prompt_names_switched_off_sources() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-prompt-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-prompt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "History").unwrap();
         nb.add_text("Westphalia", "The peace was signed in 1648.")
@@ -574,7 +597,7 @@ mod tests {
 
     #[test]
     fn quotes_from_chinese_japanese_or_korean_get_a_length() {
-        let dir = std::env::temp_dir().join(format!("bowerbird-cjk-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-cjk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut nb = Notebook::open_or_create(&dir, "Notes").unwrap();
         nb.add_text("Westphalia", "The peace was signed in 1648.")
@@ -594,8 +617,8 @@ mod tests {
     #[test]
     fn a_saved_answer_names_the_passages_its_quotes_were_found_in() {
         let passages = vec![
-            passage("A1", "a", "Satin bowerbirds prefer blue objects."),
-            passage("A2", "a", "Regent bowerbirds paint with fruit juice."),
+            passage("A1", "a", "Satin riflebirds prefer blue objects."),
+            passage("A2", "a", "Regent riflebirds paint with fruit juice."),
         ];
         let text = "They paint [[A1|paint with fruit juice]], like blue [[A1|prefer blue objects]], and fly [[A2|flying over the moon tonight]].";
         let mut parser = cite::Parser::default();

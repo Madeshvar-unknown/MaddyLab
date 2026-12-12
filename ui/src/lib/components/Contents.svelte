@@ -62,7 +62,7 @@
 		onnewnote: () => void;
 		onnewreport: () => void;
 		onstudy: (set: StudySummary) => void;
-		onnewstudy: (kind: StudyKind) => void;
+		onnewstudy: (kind: Exclude<StudyKind, 'audio'>) => void;
 	} = $props();
 
 	const off = $derived(sources.filter((s) => s.excluded));
@@ -240,9 +240,6 @@
 					<button class="add" onclick={pick(() => onnewstudy('slides'))}><span aria-hidden="true">+</span> Slides</button>
 					<button class="add" onclick={pick(() => onnewstudy('infographic'))}
 						><span aria-hidden="true">+</span> Infographic</button
-					>
-					<button class="add" onclick={pick(() => onnewstudy('audio'))}
-						><span aria-hidden="true">+</span> Audio overview</button
 					>
 				</p>
 			</section>
@@ -659,7 +656,7 @@
 			max-height: 86dvh;
 			padding: 1.25rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
 			overflow-y: auto;
-			border-radius: 14px 14px 0 0;
+			border-radius: var(--r-lg) var(--r-lg) 0 0;
 			background: var(--raised);
 			box-shadow: 0 -1px 0 var(--line);
 			animation: rise 180ms var(--ease);

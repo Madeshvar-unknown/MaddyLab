@@ -7,4 +7,6 @@ vendor/
 crates/desktop/gen/schemas/
 ui/test-results/
 ui/playwright-report/
+# Built on its own only for its tests; the workspace resolves it otherwise.
+crates/speech/Cargo.lock
 dist/

@@ -11,8 +11,9 @@ use crate::doc::{Doc, Section};
 use crate::{Error, Result};
 
 /// Directory holding the PDFium shared library. Overrides the lookup next to
-/// the executable.
-pub const PDFIUM_DIR_ENV: &str = "BOWERBIRD_PDFIUM_DIR";
+/// the executable. The older `STUDYBOT_PDFIUM_DIR` still works.
+pub const PDFIUM_DIR_ENV: &str = "MADDYLAB_PDFIUM_DIR";
+const LEGACY_PDFIUM_DIR_ENV: &str = "STUDYBOT_PDFIUM_DIR";
 
 const MAX_DEPTH: u8 = 6;
 /// Text this much larger than the body size counts as a heading candidate.
@@ -39,7 +40,7 @@ fn pdfium() -> Result<&'static Pdfium> {
 
 fn bind() -> std::result::Result<Pdfium, String> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = std::env::var_os(PDFIUM_DIR_ENV) {
+    if let Some(dir) = crate::env_var(&[PDFIUM_DIR_ENV, LEGACY_PDFIUM_DIR_ENV]) {
         dirs.push(dir.into());
     }
     dirs.extend(BUNDLED_DIR.get().cloned());
@@ -175,7 +176,7 @@ fn plausible_title(title: &str) -> bool {
             .any(|ext| lower.ends_with(ext))
 }
 
-/// Fails with a readable reason when the bytes aren't a PDF Bowerbird can open.
+/// Fails with a readable reason when the bytes aren't a PDF MaddyLab can open.
 pub fn check(bytes: &[u8]) -> Result<()> {
     pdfium()?
         .load_pdf_from_byte_slice(bytes, None)
@@ -215,6 +216,13 @@ pub fn extract(path: &Path) -> Result<Doc> {
         page_texts.push(page_text);
     }
     if page_texts.iter().all(|t| t.trim().is_empty()) {
+        // Without OCR there is nothing to read, so say so instead of leaving
+        // the source waiting for a read that this build never starts.
+        #[cfg(not(feature = "local-models"))]
+        return Err(Error::Invalid(
+            "This PDF is scanned. OCR is disabled in this build.".into(),
+        ));
+        #[cfg(feature = "local-models")]
         return Err(Error::Scanned);
     }
     Ok(assemble(&document, page_texts))
@@ -503,7 +511,7 @@ mod tests {
     use super::*;
 
     fn write_temp(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("bowerbird-pdf-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maddylab-pdf-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
@@ -517,7 +525,7 @@ mod tests {
                 Page {
                     lines: vec![
                         (11.0, 700.0, "Introduction"),
-                        (11.0, 680.0, "Bowerbirds collect blue objects."),
+                        (11.0, 680.0, "Riflebirds collect blue objects."),
                     ],
                 },
                 Page {
@@ -539,7 +547,7 @@ mod tests {
 
     #[test]
     fn sections_fall_back_to_large_fonts_without_bookmarks() {
-        let body = "Bowerbirds sort their finds into piles by color on a mat of moss.";
+        let body = "Riflebirds sort their finds into piles by color on a mat of moss.";
         let pdf = build(
             &[
                 Page {
@@ -581,7 +589,7 @@ mod tests {
 
     #[test]
     fn a_heading_starting_with_an_accent_lets_the_next_one_be_found() {
-        let body = "Bowerbirds sort their finds into piles by color on a mat of moss.";
+        let body = "Riflebirds sort their finds into piles by color on a mat of moss.";
         let pdf = build(
             &[Page {
                 lines: vec![
@@ -628,7 +636,7 @@ mod tests {
             &[Page {
                 lines: vec![
                     (24.0, 760.0, "arXiv:2101.00001v1 [cs.CL] 1 Jan 2021"),
-                    (17.0, 700.0, "Bowerbird Courtship"),
+                    (17.0, 700.0, "Riflebird Courtship"),
                     (17.0, 680.0, "and Color Sorting"),
                     (14.0, 640.0, "Jane Doe and John Roe"),
                     (10.0, 600.0, "Abstract. Males sort their finds by color."),
@@ -638,7 +646,7 @@ mod tests {
         );
         assert_eq!(
             title(&pdf).as_deref(),
-            Some("Bowerbird Courtship and Color Sorting")
+            Some("Riflebird Courtship and Color Sorting")
         );
     }
 
@@ -660,7 +668,13 @@ mod tests {
     fn a_pdf_without_text_is_scanned_and_takes_ocr_text_by_page() {
         let white = (vec![255u8; 30 * 40 * 3], 30, 40);
         let path = write_temp("scanned.pdf", &scanned(&[white.clone(), white]));
+        #[cfg(feature = "local-models")]
         assert!(matches!(extract(&path), Err(Error::Scanned)));
+        #[cfg(not(feature = "local-models"))]
+        {
+            let err = extract(&path).unwrap_err();
+            assert!(err.to_string().contains("OCR is disabled"), "{err}");
+        }
 
         let doc = extract_scanned(&path, "Treaty of Westphalia\u{c}Signed at Osnabrück").unwrap();
         assert_eq!(doc.page_starts.len(), 2);

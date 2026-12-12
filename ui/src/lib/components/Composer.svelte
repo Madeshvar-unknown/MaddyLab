@@ -88,9 +88,9 @@
 			Deep search
 		</label>
 		{#if busy}
-			<button type="button" class="stop" onclick={onstop}>Stop</button>
+			<button type="button" class="btn btn-quiet" onclick={onstop}>Stop</button>
 		{:else}
-			<button type="submit" disabled={!question.trim()}>Ask</button>
+			<button type="submit" class="btn btn-primary" disabled={!question.trim()}>Ask</button>
 		{/if}
 	</div>
 </form>
@@ -103,13 +103,18 @@
 		display: flex;
 		gap: 0.75rem;
 		align-items: flex-end;
-		padding: 0.55rem 0.55rem 0.55rem 1rem;
-		border-radius: 6px;
+		padding: 0.6rem 0.6rem 0.6rem 1rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--r-md);
 		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--edge);
+		box-shadow: var(--shadow-1);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
 	}
 	.composer:focus-within {
-		box-shadow: inset 0 0 0 1px var(--ink);
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 15%, transparent);
 	}
 	textarea {
 		flex: 1;
@@ -134,16 +139,21 @@
 	}
 	.profile-select {
 		max-width: 9.5rem;
-		padding: 0.25rem 0.45rem;
-		border: 1px solid var(--line);
-		border-radius: 4px;
-		background: var(--page);
+		height: var(--control-h-sm);
+		padding: 0 0.45rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
 		color: var(--ink-2);
 		font-size: var(--t-xs);
 		font-style: italic;
+		transition:
+			border-color var(--dur) var(--ease),
+			color var(--dur) var(--ease);
 	}
 	.profile-select:focus {
-		outline: 1px solid var(--ink);
+		outline: none;
+		border-color: var(--rubric);
 		color: var(--ink);
 	}
 	.deep {
@@ -159,26 +169,6 @@
 	}
 	.deep:has(:checked) {
 		color: var(--ink);
-	}
-	button {
-		padding: calc(0.45rem - var(--cap-lift)) 1rem calc(0.45rem + var(--cap-lift));
-		border: 1px solid var(--rubric);
-		border-radius: 4px;
-		background: var(--rubric);
-		color: var(--on-accent);
-		font-size: var(--t-s);
-		font-weight: 600;
-		cursor: pointer;
-	}
-	button:disabled {
-		border-color: var(--line);
-		background: transparent;
-		color: var(--ink-2);
-		cursor: default;
-	}
-	.stop {
-		background: transparent;
-		color: var(--rubric);
 	}
 	.hint {
 		margin: 0.45rem 0 0;

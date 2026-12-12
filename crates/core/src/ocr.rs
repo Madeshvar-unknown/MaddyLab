@@ -4,11 +4,15 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "local-models")]
 use oar_ocr::oarocr::{OAROCR, OAROCRBuilder};
+#[cfg(feature = "local-models")]
 use oar_ocr::utils::create_rgb_image;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result, download, pdf, settings};
+#[cfg(feature = "local-models")]
+use crate::{Error, pdf};
+use crate::{Result, download, settings};
 
 /// A fixed release, so the files can't change under a pinned model.
 const RELEASE: &str = "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0";
@@ -189,8 +193,10 @@ pub async fn download(dir: &Path, script: OcrScript, progress: impl Fn(u64, u64)
     download::files(dir, RELEASE, &files, progress).await
 }
 
+#[cfg(feature = "local-models")]
 pub struct Reader(OAROCR);
 
+#[cfg(feature = "local-models")]
 impl Reader {
     pub fn load(dir: &Path, script: OcrScript) -> Result<Reader> {
         let [(det, _), (rec, _), (dict, _)] = script.files();
@@ -231,18 +237,22 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "local-models")]
     use crate::index::Index;
+    #[cfg(feature = "local-models")]
     use crate::notebook::Notebook;
+    #[cfg(feature = "local-models")]
     use crate::pdf::fixture::{Page, build, scanned};
 
-    /// Downloads the models, so it runs only with BOWERBIRD_LIVE=1.
+    /// Downloads the models, so it runs only with MADDYLAB_LIVE=1.
+    #[cfg(feature = "local-models")]
     #[tokio::test]
     async fn a_scanned_pdf_is_read_and_indexed() {
-        if std::env::var("BOWERBIRD_LIVE").as_deref() != Ok("1") {
-            eprintln!("skipped: set BOWERBIRD_LIVE=1 to download the OCR models");
+        if !crate::live_tests() {
+            eprintln!("skipped: set MADDYLAB_LIVE=1 to download the OCR models");
             return;
         }
-        let tmp = std::env::temp_dir().join(format!("bowerbird-ocr-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("maddylab-ocr-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
 

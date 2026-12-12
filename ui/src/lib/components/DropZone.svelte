@@ -46,7 +46,7 @@
 		z-index: 20;
 		display: grid;
 		place-items: center;
-		border-radius: 6px;
+		border-radius: var(--r-md);
 		background: color-mix(in srgb, var(--page) 90%, transparent);
 		box-shadow: inset 0 0 0 1px var(--rubric);
 		pointer-events: none;

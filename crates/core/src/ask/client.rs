@@ -18,6 +18,75 @@ use super::reply::{next_event, silence_limit};
 use crate::settings::Thinking;
 use crate::{Error, Result};
 
+/// A full 16-mark study guide runs to a few thousand tokens; without a
+/// ceiling far above that, providers stop the answer mid-point.
+const MAX_ANSWER_TOKENS: u32 = 4096;
+
+/// A provider MaddyLab serves on an adapter genai knows, because genai has no
+/// adapter of its own for it.
+struct Compat {
+    /// The name Settings lists it under, and which model names may start with.
+    name: &'static str,
+    /// The genai adapter whose protocol it speaks.
+    adapter: AdapterKind,
+    /// The variable its key is saved under.
+    key_env: &'static str,
+    /// The base of its API.
+    api: &'static str,
+    /// The namespace its model names keep, so the resolvers can tell it apart
+    /// from the adapter's own models.
+    prefix: &'static str,
+}
+
+/// NVIDIA NIM speaks OpenAI's protocol at an address of its own. Listing it
+/// here gives its free keys a row in Settings and its models a place in the
+/// browser without a genai adapter: `nvidia::` in front of a model name picks
+/// the address and the `NVIDIA_API_KEY` key below.
+const COMPAT_PROVIDERS: &[Compat] = &[Compat {
+    name: "NVIDIA",
+    adapter: AdapterKind::OpenAI,
+    key_env: "NVIDIA_API_KEY",
+    api: "https://integrate.api.nvidia.com/v1/",
+    prefix: "nvidia",
+}];
+
+/// The providers Settings lists beyond genai's own, as (name, key variable).
+pub fn compat_providers() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COMPAT_PROVIDERS.iter().map(|p| (p.name, p.key_env))
+}
+
+/// Letters only, in lowercase, so `Open Router`, `open_router` and `openrouter`
+/// all name the same provider.
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The compat provider a Settings name asks for, in any case and spelling.
+fn compat_named(provider: &str) -> Option<&'static Compat> {
+    let provider = letters(provider);
+    COMPAT_PROVIDERS
+        .iter()
+        .find(|p| p.prefix == provider || letters(p.name) == provider)
+}
+
+/// The compat provider and the bare model name when `model` starts with its
+/// namespace, as in `nvidia::meta/llama-3.3-70b-instruct`.
+fn compat_in_name(model: &str) -> Option<(&'static Compat, &str)> {
+    let (front, name) = model.split_once("::").or_else(|| model.split_once(':'))?;
+    let provider = compat_named(front)?;
+    Some((provider, name.trim()))
+}
+
+/// The compat provider whose namespace a routed model name keeps.
+fn compat_of(iden: &ModelIden) -> Option<&'static Compat> {
+    COMPAT_PROVIDERS
+        .iter()
+        .find(|p| p.adapter == iden.adapter_kind && iden.model_name.namespace() == Some(p.prefix))
+}
+
 pub fn client(settings: SharedSettings) -> Result<genai::Client> {
     let thinking = settings
         .read()
@@ -94,14 +163,14 @@ fn opencode_session_id(seed: Option<&str>) -> String {
     let mut hasher = Sha256::new();
     match seed {
         Some(seed) => {
-            hasher.update(b"bowerbird-session:");
+            hasher.update(b"maddylab-session:");
             hasher.update(seed.as_bytes());
         }
         None => {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos());
-            hasher.update(b"bowerbird-ephemeral:");
+            hasher.update(b"maddylab-ephemeral:");
             hasher.update(std::process::id().to_le_bytes());
             hasher.update(now.to_le_bytes());
             hasher.update(NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
@@ -123,12 +192,19 @@ fn build_client(
 ) -> Result<genai::Client> {
     let servers = settings.clone();
     let opencode_session = opencode_session_id(session);
-    let chat_options = thinking
-        .into_effort()
-        .map(|effort| ChatOptions::default().with_reasoning_effort(effort));
+    // A ceiling, not a target: a full 16-mark study guide runs to a few
+    // thousand tokens, and providers otherwise stop the answer early.
+    let mut chat_options = ChatOptions::default().with_max_tokens(MAX_ANSWER_TOKENS);
+    if let Some(effort) = thinking.into_effort() {
+        chat_options = chat_options.with_reasoning_effort(effort);
+    }
     let resolver = AuthResolver::from_resolver_fn(move |iden: ModelIden| {
-        // Providers without a key variable (local Ollama) need no key.
-        let Some(env_name) = iden.adapter_kind.default_key_env_name() else {
+        // A compat provider keeps its own key variable; local Ollama, which
+        // has none, needs no key.
+        let env_name = compat_of(&iden)
+            .map(|p| p.key_env)
+            .or_else(|| iden.adapter_kind.default_key_env_name());
+        let Some(env_name) = env_name else {
             return Ok(None);
         };
         let settings = settings.read().unwrap_or_else(PoisonError::into_inner);
@@ -141,7 +217,7 @@ fn build_client(
     });
     let http = genai::WebConfig::default()
         .apply_to_builder(crate::http::client())
-        .user_agent(concat!("Bowerbird/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("MaddyLab/", env!("CARGO_PKG_VERSION")))
         // genai's adaptive window starts at 64 KiB, and h2 sizes its allowance
         // for unread small frames from the window: tokens arriving faster than
         // the stream is read would close the connection with ENHANCE_YOUR_CALM.
@@ -162,6 +238,10 @@ fn build_client(
                 target.model = ModelIden::new(AdapterKind::OpenAI, name);
                 target.endpoint = Endpoint::from_owned(endpoint);
                 target.auth = AuthData::from_single("none");
+            } else if let Some(provider) = compat_of(&target.model) {
+                // The key came from its own variable; only the address differs
+                // from OpenAI's.
+                target.endpoint = Endpoint::from_static(provider.api);
             } else if target.model.adapter_kind == AdapterKind::OpenCodeGo
                 && let Ok(key) = target.auth.single_key_value()
                 && !key.is_empty()
@@ -193,28 +273,30 @@ fn build_client(
             Ok(target)
         })
         .with_model_mapper_fn(|iden: ModelIden| {
-            Ok(match provider_named(&iden.model_name) {
-                Some((kind, name)) => {
-                    ModelIden::new(kind, format!("{}::{name}", kind.as_lower_str()))
+            Ok(match compat_in_name(iden.model_name.as_str()) {
+                Some((provider, name)) => {
+                    ModelIden::new(provider.adapter, format!("{}::{name}", provider.prefix))
                 }
-                None => iden,
+                None => match provider_named(&iden.model_name) {
+                    Some((kind, name)) => {
+                        ModelIden::new(kind, format!("{}::{name}", kind.as_lower_str()))
+                    }
+                    None => iden,
+                },
             })
         });
-    if let Some(options) = chat_options {
-        builder = builder.with_chat_options(options);
-    }
+    builder = builder.with_chat_options(chat_options);
     builder.build().map_err(|e| Error::Model(e.to_string()))
 }
 
 /// Resolves a provider display name or slug (e.g. `"OpenRouter"`, `"open_router"`,
-/// `"Ollama"`, `"server"`) to its `AdapterKind`.
+/// `"Ollama"`, `"server"`) to its `AdapterKind`. Compat providers such as
+/// NVIDIA resolve to the adapter whose protocol they speak, which
+/// [`list_models`] then pairs with their own address.
 pub fn resolve_provider(provider: &str) -> Option<AdapterKind> {
-    let letters = |text: &str| -> String {
-        text.chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|c| c.to_ascii_lowercase())
-            .collect()
-    };
+    if let Some(compat) = compat_named(provider) {
+        return Some(compat.adapter);
+    }
     let needle = letters(provider);
     if needle == "server" || needle == "ownserver" || needle == "yourownserver" {
         return Some(AdapterKind::Ollama);
@@ -225,21 +307,26 @@ pub fn resolve_provider(provider: &str) -> Option<AdapterKind> {
         .find(|kind| letters(kind.as_lower_str()) == needle || letters(kind.as_str()) == needle)
 }
 
-/// Formats a model name returned by `kind` so typing or clicking it in Settings
-/// always routes back to `kind` without accidental provider misrouting.
-pub fn format_listed_model(kind: AdapterKind, raw_name: &str) -> String {
+/// Formats a model name a provider listed so typing or clicking it in Settings
+/// always routes back to that provider.
+fn format_listed(provider: &str, prefix: &str, raw_name: &str) -> String {
     let raw_name = raw_name.trim();
     if raw_name.contains("::") {
         return raw_name.to_string();
     }
     let routed = provider_name(raw_name);
-    if routed == kind.as_str()
-        || (kind == AdapterKind::OpenAI && routed == AdapterKind::OpenAIResp.as_str())
+    if routed == provider
+        || (provider == AdapterKind::OpenAI.as_str() && routed == AdapterKind::OpenAIResp.as_str())
     {
         raw_name.to_string()
     } else {
-        format!("{}::{raw_name}", kind.as_lower_str())
+        format!("{prefix}::{raw_name}")
     }
+}
+
+/// Like [`format_listed`] for one of genai's own providers.
+pub fn format_listed_model(kind: AdapterKind, raw_name: &str) -> String {
+    format_listed(kind.as_str(), kind.as_lower_str(), raw_name)
 }
 
 /// Where OpenRouter's API is, for the one call made to it without a key.
@@ -252,17 +339,43 @@ pub async fn list_models(
     settings: SharedSettings,
     provider: &str,
 ) -> Result<(String, Vec<String>)> {
-    let kind = resolve_provider(provider)
+    let compat = compat_named(provider);
+    let kind = compat
+        .map(|p| p.adapter)
+        .or_else(|| resolve_provider(provider))
         .ok_or_else(|| Error::Invalid(format!("Unknown model provider “{provider}”.")))?;
-    let (model_server, has_key) = {
+    let (model_server, has_key, key) = {
         let s = settings.read().unwrap_or_else(PoisonError::into_inner);
-        let has_key = kind
-            .default_key_env_name()
-            .is_none_or(|env| s.key(env).is_some());
-        (s.model_server.clone(), has_key)
+        let env = compat
+            .map(|p| p.key_env)
+            .or_else(|| kind.default_key_env_name());
+        (
+            s.model_server.clone(),
+            env.is_none_or(|env| s.key(env).is_some()),
+            env.and_then(|env| s.key(env)),
+        )
     };
+    let label = compat.map_or_else(|| kind.as_str(), |p| p.name);
+    let prefix = compat.map_or_else(|| kind.as_lower_str(), |p| p.prefix);
     let client = client_with_thinking(settings, Thinking::Default)?;
-    let (query_kind, provider_config, display_name, server_label) = if kind == AdapterKind::Ollama
+    let (query_kind, provider_config, display_name, server_label) = if let Some(provider) = compat {
+        // Its list needs the key: NVIDIA answers nothing without one.
+        let key = key.ok_or_else(|| {
+            Error::Model(format!(
+                "No API key for {}. Add one in Settings.",
+                provider.name
+            ))
+        })?;
+        (
+            provider.adapter,
+            ProviderConfig {
+                endpoint: Some(Endpoint::from_static(provider.api)),
+                auth: Some(AuthData::from_single(key)),
+            },
+            provider.name.to_string(),
+            None,
+        )
+    } else if kind == AdapterKind::Ollama
         && let Some(endpoint) = model_server.as_deref().and_then(server_endpoint)
     {
         let host = reqwest::Url::parse(&endpoint)
@@ -318,17 +431,11 @@ pub async fn list_models(
         ))
     })?;
 
-    let raw = fetch.map_err(|e| {
-        model_error(
-            &format!("{}::", kind.as_lower_str()),
-            server_label.as_deref(),
-            e,
-        )
-    })?;
+    let raw = fetch.map_err(|e| model_error(&format!("{prefix}::"), server_label.as_deref(), e))?;
 
     let mut models: Vec<String> = raw
         .into_iter()
-        .map(|name| format_listed_model(kind, &name))
+        .map(|name| format_listed(label, prefix, &name))
         .filter(|name| !name.is_empty())
         .collect();
     models.sort();
@@ -345,12 +452,6 @@ pub async fn list_models(
 fn provider_named(model: &str) -> Option<(AdapterKind, &str)> {
     let two_colons = model.split_once("::");
     let (front, name) = two_colons.or_else(|| model.split_once(':'))?;
-    let letters = |text: &str| -> String {
-        text.chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|c| c.to_ascii_lowercase())
-            .collect()
-    };
     let front = letters(front);
     let kind = AdapterKind::all()
         .iter()
@@ -410,6 +511,9 @@ pub(super) async fn own_server(client: &genai::Client, model: &str) -> Option<St
 
 /// The provider's display name for a model id, e.g. "DeepSeek".
 pub fn provider_name(model: &str) -> &'static str {
+    if let Some((provider, _)) = compat_in_name(model) {
+        return provider.name;
+    }
     provider_named(model)
         .map(|(kind, _)| kind)
         .or_else(|| AdapterKind::from_model(model).ok())
@@ -510,6 +614,39 @@ mod tests {
                 assert_eq!(target.auth.single_key_value().unwrap(), env, "{typed}");
             }
             assert_eq!(provider_name(typed), kind.as_str(), "{typed}");
+        }
+    }
+
+    #[tokio::test]
+    async fn nvidia_models_go_to_nvidia_with_its_own_key() {
+        let settings = Settings {
+            keys: [("NVIDIA_API_KEY".to_string(), "nvapi-secret".to_string())].into(),
+            ..Default::default()
+        };
+        let client = client(Arc::new(RwLock::new(settings))).unwrap();
+        // A model id as NVIDIA writes it, with the provider in front either way.
+        for typed in [
+            "nvidia::meta/llama-3.3-70b-instruct",
+            "NVIDIA:meta/llama-3.3-70b-instruct",
+        ] {
+            let target = client.resolve_service_target(typed).await.unwrap();
+            assert_eq!(target.model.adapter_kind, AdapterKind::OpenAI, "{typed}");
+            assert_eq!(
+                target.model.model_name.namespace_and_name().1,
+                "meta/llama-3.3-70b-instruct",
+                "{typed}"
+            );
+            assert_eq!(
+                target.endpoint.base_url(),
+                "https://integrate.api.nvidia.com/v1/",
+                "{typed}"
+            );
+            assert_eq!(
+                target.auth.single_key_value().unwrap(),
+                "nvapi-secret",
+                "{typed}"
+            );
+            assert_eq!(provider_name(typed), "NVIDIA", "{typed}");
         }
     }
 
@@ -676,6 +813,11 @@ mod tests {
             format_listed_model(AdapterKind::Ollama, "local-model:8b"),
             "local-model:8b"
         );
+        // NVIDIA's own models keep its namespace, not the OpenAI one it speaks.
+        assert_eq!(
+            format_listed("NVIDIA", "nvidia", "meta/llama-3.3-70b-instruct"),
+            "nvidia::meta/llama-3.3-70b-instruct"
+        );
         assert_eq!(
             resolve_provider("OpenRouter"),
             Some(AdapterKind::OpenRouter)
@@ -685,6 +827,7 @@ mod tests {
             Some(AdapterKind::OpenRouter)
         );
         assert_eq!(resolve_provider("server"), Some(AdapterKind::Ollama));
+        assert_eq!(resolve_provider("NVIDIA"), Some(AdapterKind::OpenAI));
     }
 
     #[tokio::test]
@@ -777,7 +920,7 @@ mod tests {
         let lower = raw.to_ascii_lowercase();
         assert!(lower.contains("x-opencode-session: ses_"), "{raw}");
         assert!(lower.contains("authorization: bearer go-secret"), "{raw}");
-        assert!(lower.contains("user-agent: bowerbird/"), "{raw}");
+        assert!(lower.contains("user-agent: maddylab/"), "{raw}");
 
         // Anthropic-protocol (MiniMax) model on OpenCode Go
         let anthropic_ok = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"OK\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
@@ -800,7 +943,7 @@ mod tests {
         let lower = raw.to_ascii_lowercase();
         assert!(lower.contains("x-opencode-session: ses_"), "{raw}");
         assert!(lower.contains("x-api-key: go-secret"), "{raw}");
-        assert!(lower.contains("user-agent: bowerbird/"), "{raw}");
+        assert!(lower.contains("user-agent: maddylab/"), "{raw}");
 
         // Other providers must NOT receive x-opencode-session
         let (other_addr, other_req) = recording_server(openai_ok).await;
@@ -808,7 +951,7 @@ mod tests {
         check_model(&other_client, "qwen/qwen3-8b").await.unwrap();
         let other_raw = other_req.await.unwrap().to_ascii_lowercase();
         assert!(!other_raw.contains("x-opencode-session"), "{other_raw}");
-        assert!(other_raw.contains("user-agent: bowerbird/"), "{other_raw}");
+        assert!(other_raw.contains("user-agent: maddylab/"), "{other_raw}");
     }
 
     #[tokio::test]

@@ -1,5 +1,5 @@
 [package]
-name = "bowerbird-desktop"
+name = "maddylab-desktop"
 version = "0.2.1"
 authors = ["jolovicdev"]
 edition.workspace = true
@@ -7,14 +7,14 @@ license.workspace = true
 rust-version.workspace = true
 
 [lib]
-name = "bowerbird_desktop_lib"
+name = "maddylab_desktop_lib"
 # The phone app is this library, loaded by Android.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 axum = "0.8"
-bowerbird-core = { version = "0.2.1", path = "../core" }
-bowerbird-server = { version = "0.2.1", path = "../server" }
+maddylab-core = { version = "0.2.1", path = "../core" }
+maddylab-server = { version = "0.2.1", path = "../server" }
 tauri = { version = "2.12", features = [] }
 tokio = { version = "1.54", features = ["net"] }
 

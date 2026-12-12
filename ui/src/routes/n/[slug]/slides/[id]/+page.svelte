@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { api, describe, type Citation, type Source, type StudySet } from '#lib/api.ts';
-	import { clip } from '#lib/components/Mark.svelte';
+	import { clip } from '#lib/format.ts';
 
 	const slug = $derived(page.params.slug ?? '');
 	const id = $derived(page.params.id ?? '');
@@ -64,7 +64,7 @@
 </script>
 
 <svelte:window onkeydown={keys} />
-<svelte:head><title>{deck ? `${deck.title} · Bowerbird` : 'Bowerbird'}</title></svelte:head>
+<svelte:head><title>{deck ? `${deck.title} · MaddyLab` : 'MaddyLab'}</title></svelte:head>
 
 {#snippet face(s: (typeof slides)[number], number: number)}
 	<div class="slide" class:opening={number === 1}>
@@ -170,6 +170,12 @@
 		font-style: normal;
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.action:disabled {
 		color: var(--ink-2);

@@ -182,7 +182,7 @@
 		{#if deleting}
 			<div class="confirm" role="alert">
 				<p>
-					Delete {notebook.title}? Its folder moves to .trash in your Bowerbird library, so you can still get it back
+					Delete {notebook.title}? Its folder moves to .trash in your MaddyLab library, so you can still get it back
 					from there.
 				</p>
 				<p>
@@ -269,12 +269,20 @@
 	.rename input {
 		flex: 1;
 		min-width: 0;
-		padding: calc(0.25rem - var(--cap-lift)) 0.5rem calc(0.25rem + var(--cap-lift));
-		border: 0;
-		border-radius: 4px;
+		height: var(--control-h);
+		padding: 0 0.6rem;
+		border: 1px solid var(--edge);
+		border-radius: var(--r-sm);
 		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--edge);
 		font-size: var(--t-xl);
+		transition:
+			border-color var(--dur) var(--ease),
+			box-shadow var(--dur) var(--ease);
+	}
+	.rename input:focus {
+		outline: none;
+		border-color: var(--rubric);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--rubric) 16%, transparent);
 	}
 	.action {
 		padding: 0;
@@ -285,6 +293,12 @@
 		font-style: normal;
 		font-weight: 600;
 		cursor: pointer;
+		transition: color var(--dur) var(--ease);
+	}
+	.action:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 	.action:disabled {
 		color: var(--ink-2);
@@ -296,11 +310,14 @@
 		font-style: italic;
 		font-weight: 400;
 	}
-	.action.quiet:hover {
+	.action.quiet:hover:not(:disabled) {
 		color: var(--ink);
 	}
 	.action.danger {
 		color: var(--danger);
+	}
+	.action.danger:hover:not(:disabled) {
+		color: color-mix(in srgb, var(--danger) 80%, var(--ink));
 	}
 	.confirm {
 		margin: -1.5rem 0 2rem;

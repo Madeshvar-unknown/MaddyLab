@@ -1,0 +1,36 @@
+{
+  "sources": ["3a5c1e0f9b7d", "9f2b7c4d1e80", "0c7d8e5a2b41"],
+  "model": "deepseek-chat",
+  "text": "These sources introduce Rust's ownership model. Each value has a single owner [[A0|Each value in Rust has a single owner]], and the value is dropped when the owner goes out of scope [[A0|When the owner goes out of scope, the value will be dropped]]. Borrowing hands out a reference instead of moving the value [[B0|Moving a value transfers ownership]].",
+  "citations": [
+    {
+      "label": "A0",
+      "letter": "A",
+      "source_id": "3a5c1e0f9b7d",
+      "page": null,
+      "quote": "Each value in Rust has a single owner",
+      "verified": true
+    },
+    {
+      "label": "A0",
+      "letter": "A",
+      "source_id": "3a5c1e0f9b7d",
+      "page": null,
+      "quote": "When the owner goes out of scope, the value will be dropped",
+      "verified": true
+    },
+    {
+      "label": "B0",
+      "letter": "B",
+      "source_id": "9f2b7c4d1e80",
+      "page": null,
+      "quote": "Moving a value transfers ownership",
+      "verified": true
+    }
+  ],
+  "questions": [
+    "Why can a value have only one owner at a time?",
+    "When is borrowing a better choice than moving?",
+    "What does the borrow checker reject at compile time?"
+  ]
+}

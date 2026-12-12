@@ -1,5 +1,5 @@
-# Bowerbird's server with its web app. Notebooks, settings and downloaded
-# models live in /data. The sign-in password is the BOWERBIRD_TOKEN the
+# MaddyLab's server with its web app. Notebooks, settings and downloaded
+# models live in /data. The sign-in password is the MADDYLAB_TOKEN the
 # container starts with.
 
 FROM node:22-trixie-slim AS ui
@@ -19,30 +19,30 @@ COPY . .
 # image, which can crash on the one that runs it.
 ENV GGML_NATIVE=OFF
 RUN scripts/fetch-pdfium.sh \
-    && cargo build --release --locked -p bowerbird-server
+    && cargo build --release --locked -p maddylab-server
 
 FROM debian:trixie-slim
 # tini forwards `docker stop` to the server, which as process 1 would ignore it.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 1000 --no-create-home --home-dir /data bowerbird \
+    && useradd --uid 1000 --no-create-home --home-dir /data maddylab \
     && mkdir /data \
-    && chown bowerbird /data
+    && chown maddylab /data
 WORKDIR /app
-COPY --from=server /src/target/release/bowerbird-server /src/vendor/pdfium/lib/libpdfium.so ./
+COPY --from=server /src/target/release/maddylab-server /src/vendor/pdfium/lib/libpdfium.so ./
 COPY --from=server /src/vendor/pdfium/LICENSE pdfium/
 COPY --from=server /src/vendor/pdfium/licenses pdfium/licenses/
 COPY --from=ui /src/ui/build ui/
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
 COPY licenses licenses/
-ENV BOWERBIRD_HOME=/data/notebooks \
-    BOWERBIRD_CONFIG=/data/settings.toml \
+ENV MADDYLAB_HOME=/data/notebooks \
+    MADDYLAB_CONFIG=/data/settings.toml \
     XDG_DATA_HOME=/data
-USER bowerbird
+USER maddylab
 VOLUME /data
 EXPOSE 7477
 LABEL org.opencontainers.image.source=https://github.com/jolovicdev/bowerbird \
-      org.opencontainers.image.description="Bowerbird, a research notebook that answers from your sources with checked citations" \
+      org.opencontainers.image.description="MaddyLab, a research notebook that answers from your sources with checked citations" \
       org.opencontainers.image.licenses=MIT
-ENTRYPOINT ["tini", "--", "/app/bowerbird-server", "--addr", "0.0.0.0:7477", "--ui", "/app/ui"]
+ENTRYPOINT ["tini", "--", "/app/maddylab-server", "--addr", "0.0.0.0:7477", "--ui", "/app/ui"]

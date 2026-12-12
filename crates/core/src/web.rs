@@ -46,7 +46,7 @@ impl Page {
             Ok(decode(&self.bytes, ct))
         } else {
             Err(Error::Invalid(format!(
-                "The link points at a {ct} file. Bowerbird reads web pages and PDFs."
+                "The link points at a {ct} file. MaddyLab reads web pages and PDFs."
             )))
         }
     }
@@ -143,7 +143,7 @@ async fn fetch_within(url: &str, reach: Reach, patience: Duration) -> Result<Pag
         .map_err(|e| fetch_error(url, &e))?
         .ok_or_else(|| {
             Error::Invalid(format!(
-                "The file at {} is larger than {} MB, the most Bowerbird reads from a link.",
+                "The file at {} is larger than {} MB, the most MaddyLab reads from a link.",
                 host(url),
                 PAGE_BYTES_MAX >> 20
             ))
@@ -175,8 +175,7 @@ async fn body(mut response: reqwest::Response, max: usize) -> reqwest::Result<Op
 /// as they resolve, which covers redirects and DNS answers that change;
 /// redirects to an address written out as numbers are checked as they come.
 fn client(reach: Reach) -> reqwest::ClientBuilder {
-    let builder =
-        crate::http::client().user_agent(concat!("Bowerbird/", env!("CARGO_PKG_VERSION")));
+    let builder = crate::http::client().user_agent(concat!("MaddyLab/", env!("CARGO_PKG_VERSION")));
     match reach {
         Reach::Any => builder,
         Reach::Public => {
@@ -296,7 +295,7 @@ fn fetch_error(url: &str, error: &reqwest::Error) -> Error {
     let message = if private {
         private_message(&host)
     } else if error.is_builder() {
-        format!("“{url}” isn't a web address Bowerbird can open.")
+        format!("“{url}” isn't a web address MaddyLab can open.")
     } else if error.is_timeout() {
         format!(
             "{host} took longer than {} seconds to answer.",

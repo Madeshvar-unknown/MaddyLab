@@ -4,11 +4,11 @@
 use std::sync::PoisonError;
 
 use axum::http::StatusCode;
-use bowerbird_core::index::Index;
-use bowerbird_core::ocr::{self, OcrScript, Reader};
+use maddylab_core::index::Index;
+use maddylab_core::ocr::{self, OcrScript, Reader};
 
+use crate::jobs::Progress;
 use crate::notebooks::NotebookView;
-use crate::speech::Progress;
 use crate::{ApiError, AppState, blocking, open_notebook};
 
 pub(crate) fn start_reading(state: &AppState, view: &NotebookView) {
@@ -77,7 +77,7 @@ async fn read_with(
             let tmp = path.with_extension("tmp");
             std::fs::write(&tmp, text)
                 .and_then(|()| std::fs::rename(&tmp, &path))
-                .map_err(bowerbird_core::Error::from)?;
+                .map_err(maddylab_core::Error::from)?;
             Index::open_synced(&nb)?;
             Ok(())
         }
@@ -126,7 +126,7 @@ async fn reading(
 
 #[cfg(test)]
 mod tests {
-    use bowerbird_core::notebook::Notebook;
+    use maddylab_core::notebook::Notebook;
 
     use super::*;
     use crate::tests::test_state;

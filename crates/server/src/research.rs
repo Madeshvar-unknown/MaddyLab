@@ -3,8 +3,8 @@
 use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
-use bowerbird_core::ask;
-use bowerbird_core::search;
+use maddylab_core::ask;
+use maddylab_core::search;
 use serde::{Deserialize, Serialize};
 
 use crate::{ApiError, ApiResult, AppState, Body, blocking, open_notebook};
