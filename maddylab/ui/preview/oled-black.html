@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-accent="rubric">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MaddyLab — dark theme: OLED black, rubric ink</title>
+<!-- The real stylesheet: this preview cannot drift from the app. -->
+<link rel="stylesheet" href="../src/app.css" />
+<style>
+	/* Fonts normally arrive through the SvelteKit layout; a bare page needs them. */
+	@font-face {
+		font-family: 'Literata Variable';
+		src: url('../node_modules/@fontsource-variable/literata/files/literata-latin-wght-normal.woff2') format('woff2-variations');
+		font-weight: 200 900;
+		font-style: normal;
+		font-display: swap;
+	}
+	@font-face {
+		font-family: 'Literata Variable';
+		src: url('../node_modules/@fontsource-variable/literata/files/literata-latin-wght-italic.woff2') format('woff2-variations');
+		font-weight: 200 900;
+		font-style: italic;
+		font-display: swap;
+	}
+
+	/* Accent candidates, for review only. "rubric" is what ships. */
+	:root[data-accent='peach'] {
+		--rubric: #f18d82;
+		--accent-solid: #f18d82;
+		--on-accent: #000000;
+	}
+	:root[data-accent='flat'] {
+		--rubric: #e5484d;
+		--accent-solid: #e5484d;
+		--on-accent: #000000;
+	}
+	:root[data-accent='vermilion'] {
+		--rubric: #e2542f;
+		--accent-solid: #e2542f;
+		--on-accent: #000000;
+	}
+
+	/* ---------------- harness chrome ---------------- */
+	.toolbar {
+		position: sticky; top: 0; z-index: 20;
+		display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3);
+		padding: 0.7rem 1.25rem;
+		border-bottom: 1px solid var(--line);
+		background: var(--raised);
+	}
+	.brand { font-weight: 600; }
+	.brand i { font-style: normal; color: var(--rubric); }
+	.toolbar .divider { width: 1px; height: 1.5rem; background: var(--line); }
+	.toolbar .label { color: var(--ink-2); font-size: var(--t-xs); font-style: italic; }
+	.picker {
+		display: inline-flex; gap: 2px; padding: 3px;
+		border: 1px solid var(--line); border-radius: var(--r-sm);
+		background: var(--sunken);
+	}
+	.picker button {
+		border: 0; padding: 0.26rem 0.6rem; border-radius: 4px;
+		background: transparent; color: var(--ink-2);
+		font-size: var(--t-xs); font-style: italic; cursor: pointer;
+		transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+	}
+	.picker button:hover { color: var(--ink); }
+	.picker button[aria-pressed='true'] { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-1); font-style: normal; }
+	.hint { margin-left: auto; color: var(--ink-2); font-size: var(--t-xs); font-style: italic; }
+
+	.wrap { max-width: 100rem; margin: 0 auto; padding: 1.75rem 1.25rem 4rem; }
+	.lead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1rem; margin-bottom: 1.25rem; }
+	.lead h1 { margin: 0; font-size: var(--t-xl); font-weight: 600; }
+	.lead p { margin: 0; max-width: 48rem; color: var(--ink-2); font-size: var(--t-xs); line-height: 1.55; }
+	.lead code, .footer code { font-family: var(--mono); font-size: 0.85em; padding: 0.05rem 0.3rem; border-radius: 3px; background: var(--sunken); }
+
+	/* ---------------- mock notebook screen ---------------- */
+	.screen {
+		border: 1px solid var(--line);
+		border-radius: var(--r-lg);
+		background: var(--page);
+		overflow: hidden;
+		box-shadow: var(--shadow-2);
+	}
+	.app-bar {
+		display: flex; align-items: center; gap: 0.75rem;
+		padding: 0.6rem 1rem;
+		border-bottom: 1px solid var(--line);
+		font-size: var(--t-xs);
+	}
+	.crumb { color: var(--ink-2); text-decoration: none; }
+	.crumb:hover { color: var(--ink); }
+	.app-bar .grow { flex: 1; }
+	.theme-switch {
+		display: inline-flex; gap: 2px; margin: 0; padding: 3px;
+		border: 1px solid var(--line); border-radius: var(--r-sm);
+		background: var(--sunken);
+	}
+	.theme-switch span { padding: 0.22rem 0.55rem; border-radius: 4px; font-style: italic; color: var(--ink-2); }
+	.theme-switch .on { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-1); }
+
+	.app-body {
+		display: grid;
+		grid-template-columns: 15rem var(--measure) calc(var(--margin-gap) + var(--margin));
+		gap: 0 var(--s-5);
+		padding: 1.5rem 1.25rem 0;
+		min-height: 34rem;
+	}
+	@media (max-width: 1280px) {
+		.app-body { grid-template-columns: 15rem minmax(0, 1fr); }
+		.margin { display: none; }
+	}
+	@media (max-width: 860px) {
+		.app-body { grid-template-columns: minmax(0, 1fr); padding: 1rem 0.9rem 0; }
+		.rail { display: none; }
+	}
+
+	/* left rail: sources */
+	.rail { border-right: 1px solid var(--line); padding-right: 1rem; }
+	.rail-head {
+		display: flex; align-items: center; justify-content: space-between;
+		margin: 0 0 0.6rem; padding-bottom: 0.5rem;
+		border-bottom: 1px solid var(--line);
+		color: var(--ink-2); font-size: var(--t-xs); font-style: italic;
+	}
+	.rail-head strong { color: var(--ink); font-style: normal; font-weight: 600; }
+	.src {
+		display: flex; gap: 0.5rem; width: 100%;
+		padding: 0.4rem 0.45rem; border: 0; border-radius: var(--r-sm);
+		background: none; text-align: left; cursor: pointer;
+	}
+	.src:hover { background: var(--hover); }
+	.src.on { background: var(--hover); }
+	.sig {
+		flex: none; width: 1.15rem; height: 1.15rem; margin-top: 0.15rem;
+		display: grid; place-items: center;
+		border-radius: 3px; font-size: 0.7rem; font-weight: 600;
+		background: var(--highlight); color: var(--rubric);
+	}
+	.src .title { display: block; font-size: var(--t-xs); line-height: 1.35; }
+	.src .meta { display: block; color: var(--ink-2); font-size: 0.72rem; font-style: italic; }
+	.rail-foot { margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
+
+	/* text column */
+	.text { padding-bottom: 5rem; }
+	.nb-title { margin: 0; font-size: var(--t-xxl); font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; }
+	.nb-sub { margin: 0.3rem 0 1.5rem; color: var(--ink-2); font-style: italic; }
+	.turn { padding: 1.25rem 0 0; }
+	.turn + .turn { margin-top: 1.5rem; border-top: 1px solid var(--line); }
+	.q { margin: 0 0 0.9rem; font-size: var(--t-l); font-weight: 600; line-height: 1.3; }
+	.prose p { margin: 0 0 0.9rem; line-height: 1.62; }
+	.prose q { background: var(--highlight); font-style: italic; }
+	.cite {
+		display: inline-block; margin-left: 0.15rem; padding: 0 0.25rem;
+		border-radius: 3px; background: var(--highlight);
+		color: var(--rubric); font-size: 0.72em; font-style: normal; font-weight: 600;
+		font-variant-numeric: tabular-nums; vertical-align: 0.35em; cursor: pointer;
+	}
+	.thinking { margin: 0.9rem 0; padding-left: 0.75rem; border-left: 2px solid var(--line); color: var(--ink-2); font-size: var(--t-xs); }
+	.thinking summary { cursor: pointer; font-style: italic; }
+	.thinking p { margin: 0.4rem 0 0; line-height: 1.55; }
+	.turn-tools { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 1.1rem; }
+	.turn-tools .btn-ghost { font-size: var(--t-xs); }
+
+	/* composer, docked at the foot of the column */
+	.composer-dock {
+		position: sticky; bottom: 0; margin-top: 1rem; padding: 1.5rem 0 1rem;
+		background: linear-gradient(transparent, var(--page) 1.5rem);
+	}
+	.composer {
+		padding: 0.6rem 0.65rem 0.55rem;
+		border: 1px solid var(--field-border);
+		border-radius: var(--r-md);
+		background: var(--raised);
+		box-shadow: var(--shadow-1);
+		transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+	}
+	.composer:focus-within { border-color: var(--rubric); box-shadow: var(--ring); }
+	.composer textarea {
+		display: block; width: 100%; min-height: 1.6rem; max-height: 9rem;
+		padding: 0 0.2rem; border: 0; background: transparent; resize: none;
+		line-height: 1.5;
+	}
+	.composer textarea:focus { outline: none; }
+	.composer .controls { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.4rem; }
+	.composer .count { color: var(--ink-2); font-size: var(--t-xs); font-style: italic; }
+	.composer .controls .grow { flex: 1; }
+	.select {
+		height: var(--control-h-sm); padding: 0 0.55rem;
+		border: 1px solid var(--field-border); border-radius: var(--r-sm);
+		background: var(--sunken); color: var(--ink-2); font-size: var(--t-xs);
+	}
+
+	/* right margin */
+	.margin { padding-bottom: 3rem; }
+	.card {
+		padding: 0.85rem 0.9rem;
+		border: 1px solid var(--line);
+		border-radius: var(--r-md);
+		background: var(--raised);
+		box-shadow: var(--shadow-1);
+	}
+	.card + .card { margin-top: 1rem; }
+	.card h3 { margin: 0 0 0.4rem; font-size: var(--t-xs); font-weight: 600; letter-spacing: 0.02em; }
+	.card p { margin: 0; font-size: var(--t-xs); line-height: 1.55; color: var(--ink-2); }
+	.card q { background: var(--highlight); color: var(--ink); font-style: italic; }
+	.card .from { margin-top: 0.55rem; padding-top: 0.5rem; border-top: 1px solid var(--line); font-size: 0.72rem; font-style: italic; }
+	.figure-box {
+		display: grid; place-items: center; height: 5.5rem; margin-bottom: 0.6rem;
+		border-radius: var(--r-sm); background: var(--sunken); color: var(--ink-2);
+		font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase;
+	}
+
+	/* ---------------- review sections ---------------- */
+	.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1.25rem; margin-top: 1.75rem; }
+	.section {
+		padding: 1rem 1.1rem 1.15rem;
+		border: 1px solid var(--line);
+		border-radius: var(--r-md);
+		background: var(--raised);
+	}
+	/* Swatches are judged on the page itself, so the token table sits on black. */
+	.section.tokens { background: var(--page); }
+	.section h2 { margin: 0 0 0.15rem; font-size: var(--t-s); font-weight: 600; }
+	.section .note { margin: 0 0 0.9rem; color: var(--ink-2); font-size: var(--t-xs); line-height: 1.5; }
+
+	table.tokens { width: 100%; border-collapse: collapse; font-size: var(--t-xs); }
+	table.tokens th {
+		padding: 0 0.4rem 0.4rem; border-bottom: 1px solid var(--line);
+		color: var(--ink-2); font-weight: 500; font-style: italic; text-align: left;
+	}
+	table.tokens td { padding: 0.34rem 0.4rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+	table.tokens tr:last-child td { border-bottom: 0; }
+	table.tokens td.name { font-family: var(--mono); }
+	table.tokens td.val { font-family: var(--mono); color: var(--ink-2); }
+	table.tokens td.ratio { font-family: var(--mono); color: var(--ink-2); white-space: nowrap; }
+	.swatch { width: 1.35rem; height: 1.35rem; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+	.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.9rem; }
+	.field {
+		height: var(--control-h); width: 100%; max-width: 16rem; padding: 0 0.7rem;
+		border: 1px solid var(--field-border); border-radius: var(--r-sm);
+		background: var(--sunken);
+	}
+	.field:focus { outline: none; border-color: var(--rubric); box-shadow: var(--ring); }
+	label.keep { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--ink-2); font-size: var(--t-xs); }
+
+	.stack { display: grid; gap: 0.75rem; }
+	.toast {
+		display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem;
+		padding: 0.85rem 0.75rem 0.85rem 1rem;
+		border: 1px solid var(--line); border-left: 3px solid var(--rubric);
+		border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-2);
+		font-size: var(--t-xs);
+	}
+	.toast strong { font-weight: 600; }
+	.toast p { margin: 0.15rem 0 0; color: var(--ink-2); line-height: 1.45; }
+
+	.scrim-demo { position: relative; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line); background: var(--page); }
+	.scrim-demo .behind { padding: 1rem; color: var(--ink-2); font-size: var(--t-xs); line-height: 1.6; }
+	.scrim-demo .scrim { position: absolute; inset: 0; display: grid; place-items: center; background: var(--scrim); }
+	.dialog {
+		width: min(20rem, 88%); padding: 1rem 1.05rem;
+		border: 1px solid var(--line); border-radius: var(--r-md);
+		background: var(--raised); box-shadow: var(--shadow-2);
+	}
+	.dialog h4 { margin: 0 0 0.5rem; font-size: var(--t-s); }
+	.dialog p { margin: 0 0 0.85rem; color: var(--ink-2); font-size: var(--t-xs); line-height: 1.5; }
+	.dialog .acts { display: flex; justify-content: flex-end; gap: 0.4rem; }
+
+	pre.code {
+		margin: 0 0 0.9rem; padding: 0.7rem 0.8rem; overflow: auto;
+		border: 1px solid var(--line); border-radius: var(--r-sm);
+		background: var(--sunken); color: var(--ink-2);
+		font-family: var(--mono); font-size: 0.75rem; line-height: 1.55;
+	}
+	pre.code b { color: var(--rubric); font-weight: 600; }
+
+	.rows-demo { border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+	.rows-demo div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.45rem 0.6rem; font-size: var(--t-xs); border-bottom: 1px solid var(--line); }
+	.rows-demo div:last-child { border-bottom: 0; }
+	.rows-demo div:hover { background: var(--hover); }
+	.rows-demo span:last-child { color: var(--ink-2); font-family: var(--mono); font-size: 0.72rem; }
+
+	.footer { max-width: 48rem; margin: 2rem 0 0; color: var(--ink-2); font-size: var(--t-xs); line-height: 1.6; }
+	.footer strong { color: var(--ink); }
+	.footer ul { margin: 0.5rem 0 0; padding-left: 1.1rem; }
+	.footer li { margin-bottom: 0.3rem; }
+</style>
+</head>
+<body>
+
+<header class="toolbar">
+	<span class="brand">MaddyLab<i>.</i> dark theme</span>
+	<span class="divider"></span>
+	<span class="label">Accent</span>
+	<div class="picker" role="group" aria-label="Accent">
+		<button type="button" data-pick="rubric">Rubric (shipped)</button>
+		<button type="button" data-pick="peach">Peach (old)</button>
+		<button type="button" data-pick="flat">Flat red</button>
+		<button type="button" data-pick="vermilion">Vermilion</button>
+	</div>
+	<span class="hint">reads the real ui/src/app.css — no duplication</span>
+</header>
+
+<div class="wrap">
+
+	<div class="lead">
+		<h1>OLED black, rubric ink</h1>
+		<p>
+			Variant <code>lifted</code>, applied: page <code>#000</code>, panels <code>#141414</code>.
+			The red now has two roles, as it does on paper: <code>--rubric</code> is the ink used for
+			sigla, links and citation chips, and <code>--accent-solid</code> is the denser same red
+			under a white label, so buttons read as buttons instead of pale tags.
+		</p>
+	</div>
+
+	<section class="screen" aria-label="Mock notebook screen">
+		<div class="app-bar">
+			<a class="crumb" href="#!">← Notebooks</a>
+			<span class="grow"></span>
+			<div class="theme-switch"><span>Auto</span><span>Light</span><span class="on">Dark</span></div>
+			<button class="btn btn-quiet btn-sm" type="button">Add sources</button>
+		</div>
+
+		<div class="app-body">
+			<aside class="rail">
+				<p class="rail-head"><span><strong>Sources</strong> · 4</span><span>＋</span></p>
+				<button class="src on" type="button">
+					<span class="sig">a</span>
+					<span><span class="title">The Waning of the Middle Ages</span><span class="meta">Huizinga · 1919</span></span>
+				</button>
+				<button class="src" type="button">
+					<span class="sig">b</span>
+					<span><span class="title">The Coming of the Book</span><span class="meta">Febvre &amp; Martin · p. 74</span></span>
+				</button>
+				<button class="src" type="button">
+					<span class="sig">c</span>
+					<span><span class="title">The Printing Press as an Agent of Change</span><span class="meta">Eisenstein · 1979</span></span>
+				</button>
+				<div class="rail-foot">
+					<button class="btn btn-ghost btn-sm" type="button">＋ Add PDF, link or text</button>
+				</div>
+			</aside>
+
+			<main class="text">
+				<h1 class="nb-title">The Lamp and the Paper</h1>
+				<p class="nb-sub">Printing, rubrication, and the survival of the hand</p>
+
+				<article class="turn">
+					<h2 class="q">Why did rubrication survive the printed page?</h2>
+					<div class="prose">
+						<p>
+							Printing did not replace the hand so much as give it a smaller, sharper part to play.
+							A printed sheet left the red to be added later, because the red was where the book
+							claimed to be a book at all: the initials, the rubrics, the capitals that tell a reader
+							<span class="cite">a · p. 211</span> where a new voice begins.
+						</p>
+						<p>
+							In the first presses the two colours were printed in one pass at the cost of a second
+							pull, and most shops judged the extra pull not worth it. The <q>red man</q> kept his
+							bench beside the press, and the trade survived the machine by becoming piecework
+							<span class="cite">b · p. 74</span> rather than authorship.
+						</p>
+						<details class="thinking" open>
+							<summary>Thought for 12 seconds</summary>
+							<p>
+								Checked the sources against each other; only Febvre &amp; Martin give a price for the
+								second pull, so the cost claim stays qualitative.
+							</p>
+						</details>
+					</div>
+					<div class="turn-tools">
+						<button class="btn btn-ghost btn-sm" type="button">Save as note</button>
+						<button class="btn btn-ghost btn-sm" type="button">Copy</button>
+						<button class="btn btn-ghost btn-sm" type="button">New conversation</button>
+						<button class="btn btn-ghost btn-sm" type="button">Export Markdown</button>
+					</div>
+				</article>
+
+				<div class="composer-dock">
+					<form class="composer" onsubmit="return false">
+						<textarea rows="1" placeholder="Ask the 4 sources"></textarea>
+						<div class="controls">
+							<span class="count">4 sources</span>
+							<span class="grow"></span>
+							<select class="select" aria-label="Model">
+								<option>Default model</option>
+							</select>
+							<button class="btn btn-primary btn-sm" type="submit">Ask</button>
+						</div>
+					</form>
+				</div>
+			</main>
+
+			<aside class="margin">
+				<div class="card">
+					<h3>Note · 2 days ago</h3>
+					<p>
+						The rubric is never information, it is <q>orientation</q> — the same word the printing
+						manuals use for register. Keep for the section on mise-en-page.
+					</p>
+					<p class="from">from b · p. 74</p>
+				</div>
+				<div class="card">
+					<div class="figure-box">figure</div>
+					<p>Rubricated initial, Besançon, 1488. Red added by hand after printing.</p>
+				</div>
+			</aside>
+		</div>
+	</section>
+
+	<div class="grid2">
+		<section class="section tokens">
+			<h2>Resolved dark tokens</h2>
+			<p class="note">Read back from the live stylesheet, with text contrast against the page.</p>
+			<table class="tokens">
+				<thead>
+					<tr><th></th><th>token</th><th>value</th><th>contrast</th></tr>
+				</thead>
+				<tbody id="token-body"></tbody>
+			</table>
+		</section>
+
+		<section class="section">
+			<h2>Controls &amp; surfaces</h2>
+			<p class="note">Every place the red appears, at the size it appears in the app.</p>
+			<div class="row">
+				<button class="btn btn-primary" type="button">Ask</button>
+				<button class="btn btn-quiet" type="button">Add sources</button>
+				<button class="btn btn-ghost" type="button">Dismiss</button>
+				<label class="keep"><input class="check" type="checkbox" checked /> Include</label>
+			</div>
+			<div class="row">
+				<input class="field" placeholder="Notebook title" aria-label="Notebook title" />
+			</div>
+			<div class="stack">
+				<div class="toast">
+					<div>
+						<strong>Source added</strong>
+						<p>Febvre &amp; Martin indexed into 412 passages.</p>
+					</div>
+					<button class="btn btn-ghost btn-sm" type="button">Dismiss</button>
+				</div>
+				<div class="scrim-demo">
+					<div class="behind">
+						Page content behind a dialog. It cannot recede on true black, so the panel and its
+						hairline carry the separation.
+					</div>
+					<div class="scrim">
+						<div class="dialog">
+							<h4>Delete this conversation?</h4>
+							<p>Twelve answers and the notes saved from them stay in the notebook.</p>
+							<div class="acts">
+								<button class="btn btn-ghost btn-sm" type="button">Cancel</button>
+								<button class="btn btn-primary btn-sm" type="button">Delete</button>
+							</div>
+						</div>
+					</div>
+				</div>
+				<pre class="code">const rubric = <b>--rubric</b>;      /* #e5544e, text */
+const fill = <b>--accent-solid</b>; /* #c4272f, label */</pre>
+				<div class="rows-demo">
+					<div><span>Settings · Appearance</span><span>Dark</span></div>
+					<div><span>Settings · Model</span><span>qwen3</span></div>
+					<div><span>Settings · Storage</span><span>2.4 GB</span></div>
+				</div>
+			</div>
+		</section>
+	</div>
+
+	<div class="footer">
+		<p><strong>Why this red.</strong></p>
+		<ul>
+			<li><code>--rubric</code> <code>#e5544e</code> clears 5.7:1 on black, so links, sigla and citation chips stay readable as small text — the old <code>#f18d82</code> was readable but sat at low chroma, which is what read as peach.</li>
+			<li><code>--accent-solid</code> <code>#c4272f</code> with a white label clears 5.7:1 and 3.7:1 against the page, so the button has an edge even without a shadow. On paper both roles are <code>#a3161f</code>, exactly as before — the light theme is untouched.</li>
+			<li>The five component-local copies of the primary button (Add sources, model profiles, OCR script, dialog submit, study pane) and the skip link now use the same fill token, so none of them can drift to a pale red in the dark.</li>
+		</ul>
+	</div>
+</div>
+
+<script>
+	const picks = ['rubric', 'peach', 'flat', 'vermilion'];
+	const probe = document.createElement('span');
+	probe.style.cssText = 'position:absolute;width:0;height:0;visibility:hidden;pointer-events:none';
+	document.body.append(probe);
+
+	function resolved(token) {
+		probe.style.color = '';
+		probe.style.color = `var(--${token})`;
+		const value = getComputedStyle(probe).color;
+		return value;
+	}
+
+	function channels(color) {
+		const parts = color.match(/[\d.]+/g).map(Number);
+		return parts.slice(0, 3);
+	}
+
+	function luminance(color) {
+		const linear = channels(color).map((value) => {
+			const c = value / 255;
+			return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+		});
+		return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+	}
+
+	function contrast(a, b) {
+		const [first, second] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+		return (first + 0.05) / (second + 0.05);
+	}
+
+	function hex(color) {
+		return '#' + channels(color).map((value) => Math.round(value).toString(16).padStart(2, '0')).join('');
+	}
+
+	const rows = [
+		['page', 'background', 'surface'],
+		['raised', 'panels, cards, sheets', 'surface'],
+		['sunken', 'inset fields, code, footers', 'surface'],
+		['ink', 'body text', 'text'],
+		['ink-2', 'secondary text', 'text'],
+		['line', 'hairlines', 'line'],
+		['line-strong', 'field borders', 'line'],
+		['edge', 'hover borders, checkbox', 'ui'],
+		['rubric', 'links, sigla, citation chips', 'text'],
+		['accent-solid', 'solid buttons', 'fill'],
+		['on-accent', 'label on a solid button', 'text']
+	];
+
+	function paint() {
+		const page = resolved('page');
+		const solid = resolved('accent-solid');
+		const body = rows.map(([token, use, kind]) => {
+			const color = resolved(token);
+			const against = token === 'on-accent' ? solid : page;
+			const ratio = contrast(color, against);
+			let tag;
+			if (kind === 'surface') tag = 'surface';
+			else if (kind === 'line') tag = 'decorative';
+			else if (kind === 'fill') tag = `${ratio.toFixed(1)}:1 vs page`;
+			else tag = `${ratio.toFixed(1)}:1 · ${ratio >= 4.5 ? 'AA' : ratio >= 3 ? 'large only' : 'fails'}`;
+			return `<tr title="${use}">
+				<td><div class="swatch" style="background: var(--${token})"></div></td>
+				<td class="name">--${token}</td>
+				<td class="val">${hex(color)}</td>
+				<td class="ratio">${tag}</td>
+			</tr>`;
+		});
+		document.getElementById('token-body').innerHTML = body.join('');
+	}
+
+	function pick(name) {
+		if (!picks.includes(name)) return;
+		document.documentElement.dataset.accent = name;
+		for (const button of document.querySelectorAll('[data-pick]')) {
+			const on = button.dataset.pick === name;
+			button.classList.toggle('btn-quiet', on);
+			button.classList.toggle('btn-ghost', !on);
+			button.setAttribute('aria-pressed', String(on));
+		}
+		paint();
+	}
+
+	for (const button of document.querySelectorAll('[data-pick]')) {
+		button.addEventListener('click', () => pick(button.dataset.pick));
+	}
+
+	pick('rubric');
+</script>
+</body>
+</html>

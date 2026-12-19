@@ -1,0 +1,26 @@
+﻿# MaddyLab Settings
+# Copy to settings.toml and fill in your values
+# This file contains API keys — DO NOT commit to version control!
+
+chat_model = \"deepseek-chat\"
+helper_model = \"deepseek-chat\"
+thinking = \"medium\"
+ocr_script = \"cyrillic\"
+model_server = \"http://localhost:11434\"
+
+[[profiles]]
+name = \"Fast\"
+model = \"deepseek-chat\"
+thinking = \"off\"
+
+[[profiles]]
+name = \"Deep\"
+model = \"deepseek-reasoner\"
+thinking = \"high\"
+
+[keys]
+DEEPSEEK_API_KEY = \"sk-your-key-here\"
+
+[search]
+backend = \"searxng\"
+searxng_url = \"http://localhost:8888\"

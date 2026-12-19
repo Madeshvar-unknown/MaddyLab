@@ -1,0 +1,24 @@
+﻿# MaddyLab Data Folder — Git Ignore Rules
+# This folder should NOT be committed to version control
+
+# Environment file with secrets
+.env
+
+# Settings with API keys
+config/settings.toml
+
+# Library data (notebooks, sources, chats, notes, studies, reports)
+library/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log

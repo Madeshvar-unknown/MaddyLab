@@ -1,7 +1,0 @@
-Borrowing notes
-
-Shared references let many readers look at a value at once. A mutable
-reference is exclusive: while it exists, no other reference may.
-
-The compiler rejects a program that breaks these rules, so a dangling
-reference cannot reach a running program.
