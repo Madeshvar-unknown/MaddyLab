@@ -1,0 +1,38 @@
+{
+  "kind": "flashcards",
+  "title": "Ownership cards",
+  "created": 1740000100,
+  "model": "deepseek-chat",
+  "difficulty": "easy",
+  "topic": "ownership",
+  "cards": [
+    {
+      "front": "How many owners can a value have?",
+      "back": "Exactly one at a time.",
+      "citation": {
+        "label": "A0",
+        "letter": "A",
+        "source_id": "3a5c1e0f9b7d",
+        "page": null,
+        "quote": "Each value in Rust has a single owner",
+        "verified": true
+      },
+      "level": 1,
+      "due": 1740100000
+    },
+    {
+      "front": "What ends an owner's lifetime?",
+      "back": "The owner going out of scope.",
+      "citation": {
+        "label": "A0",
+        "letter": "A",
+        "source_id": "3a5c1e0f9b7d",
+        "page": null,
+        "quote": "When the owner goes out of scope, the value will be dropped",
+        "verified": true
+      },
+      "level": 0,
+      "due": 0
+    }
+  ]
+}

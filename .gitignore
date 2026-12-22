@@ -1,0 +1,48 @@
+﻿# MaddyLab Main Repo — Git Ignore Rules
+
+# Build artifacts
+target/
+**/target/
+crates/speech/Cargo.lock
+
+# Node.js
+node_modules/
+ui/node_modules/
+ui/build/
+ui/.svelte-kit/
+ui/test-results/
+ui/playwright-report/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Data folder (if placed inside repo)
+maddylab-data/
+maddylab-data/**/*
+
+# Local config
+.env
+.env.local
+config/settings.toml
+
+# Test outputs (keep checked-in compatibility fixtures under crates/core/tests/fixtures)
+# crates/*/tests/fixtures/v*/library/**/*
+
+# PDFium vendor (downloaded by scripts/fetch-pdfium.sh or CI)
+vendor/pdfium/
+
+# Brag output
+brag-output/
+
+# OpenCode
+.opencode/

@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MADDYLAB_PDFIUM_DIR: ${{ github.workspace }}/vendor/pdfium/lib
+  # whisper.cpp otherwise compiles for the CPU of the machine that builds it,
+  # and a cached or published build can crash on a different one.
+  GGML_NATIVE: "OFF"
+
+jobs:
+  # The shipped graph: no ONNX, OCR, Whisper or Kokoro. It is also the default
+  # feature set, so --no-default-features is the same build; passing it makes
+  # that intent explicit and catches a future default-on feature.
+  cloud:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev cmake clang libdbus-1-dev pkg-config
+      # The Rust version and components come from rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # GGML_NATIVE changes what is compiled, so it is part of the cache key.
+          env-vars: GGML
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      # The desktop crate embeds ui/build when it compiles.
+      - run: npm --prefix ui ci && npm --prefix ui run build
+      - run: scripts/fetch-pdfium.sh
+      - run: cargo fmt --all --check
+      - name: Cloud check
+        run: cargo check --workspace --locked --no-default-features
+      - name: Cloud type check
+        run: cargo clippy --workspace --all-targets --locked --no-default-features -- -D warnings
+      - name: Cloud tests
+        run: cargo test --workspace --locked --no-default-features
+      - name: Cloud build
+        run: cargo build --workspace --locked --no-default-features
+      # The browser tests that need no API key: the app answers from a
+      # stand-in model server, and the cloud build starts no model download.
+      - run: cargo build -p maddylab-server --locked
+      - run: ui/node_modules/.bin/playwright install --with-deps chromium
+      - run: npm --prefix ui run test:flows
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flows-test-results
+          path: ui/test-results
+
+  # The optional on-device graph, still checked so it does not rot. Its own job
+  # keeps a local-models failure from masking the cloud result.
+  on-device:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev cmake clang libdbus-1-dev pkg-config
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          env-vars: GGML
+      # The desktop crate embeds ui/build when it compiles.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm --prefix ui ci && npm --prefix ui run build
+      - run: scripts/fetch-pdfium.sh
+      - name: On-device type check
+        run: cargo clippy --workspace --all-targets --locked --features maddylab-core/local-models,maddylab-server/local-models,maddylab/local-models -- -D warnings
+      - name: On-device tests
+        run: cargo test --workspace --locked --features maddylab-core/local-models,maddylab-server/local-models,maddylab/local-models
+
+  # Native Windows is the supported host for MaddyLab but is not upstream's
+  # tested host. It stays optional until it has been green for a while; the
+  # desktop shell itself is cross-built by release.yml.
+  windows:
+    runs-on: windows-2022
+    continue-on-error: true
+    env:
+      GGML_NATIVE: "OFF"
+      MADDYLAB_PDFIUM_DIR: ${{ github.workspace }}\vendor\pdfium\lib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          env-vars: GGML
+      # scripts/fetch-pdfium.sh has no Windows branch; the DLL is loaded at
+      # runtime, so only the tests that read a PDF need it.
+      - name: PDFium
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7881/pdfium-win-x64.tgz" -OutFile pdfium-win-x64.tgz
+          New-Item -ItemType Directory -Force vendor/pdfium | Out-Null
+          tar xzf pdfium-win-x64.tgz -C vendor/pdfium
+          New-Item -ItemType Directory -Force vendor/pdfium/lib | Out-Null
+          Copy-Item vendor/pdfium/bin/pdfium.dll vendor/pdfium/lib/pdfium.dll
+      - run: cargo fmt --all --check
+      # The desktop crate embeds ui/build, which this job does not build.
+      - name: Native type check
+        run: cargo clippy -p maddylab-core -p maddylab-server -p maddylab --all-targets --locked --no-default-features -- -D warnings
+      - name: Native tests
+        run: cargo test -p maddylab-core -p maddylab-server -p maddylab --locked --no-default-features
+
+  ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run check
+
+  licenses:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        with:
+          arguments: --workspace
+          command: check licenses bans sources
+
+  advisories:
+    runs-on: ubuntu-24.04
+    # A new advisory against a dependency shouldn't block unrelated changes.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        with:
+          arguments: --workspace
+          command: check advisories
