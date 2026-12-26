@@ -17,7 +17,7 @@ maddylab-core = { version = "0.2.1", path = "../core", default-features = false 
 maddylab-speech = { version = "0.2.1", path = "../speech", optional = true }
 clap = { version = "4.6", features = ["derive"] }
 futures = "0.3"
-genai = "=0.7.5"
+genai = "=0.7.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
