@@ -34,10 +34,11 @@ ui/node_modules/.bin/tauri build --config crates/desktop/tauri.conf.json \
 rm -rf "$OUT"
 mkdir -p "$OUT/pdfium"
 cp "$CARGO_TARGET_DIR/$TARGET/release/maddylab-desktop.exe" "$OUT/MaddyLab.exe"
-# ort downloads onnxruntime per target into its cache; DirectML.dll ships beside it.
-DML="$(find "${XDG_CACHE_HOME:-$HOME/.cache}" -path "*/dfbin/$TARGET/*" -name DirectML.dll | head -1)"
-[ -n "$DML" ] || { echo "DirectML.dll not found in the ort cache" >&2; exit 1; }
-cp "$DML" "$OUT/"
+# ort downloads onnxruntime per target when built with local-models; copy DirectML.dll if present.
+DML="$(find "${XDG_CACHE_HOME:-$HOME/.cache}" -path "*/dfbin/$TARGET/*" -name DirectML.dll 2>/dev/null | head -1 || true)"
+if [ -n "$DML" ]; then
+  cp "$DML" "$OUT/"
+fi
 TMP="$(mktemp -d)"
 curl -fsSL --retry 3 -o "$TMP/pdfium.tgz" \
   "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${BUILD}/pdfium-win-x64.tgz"

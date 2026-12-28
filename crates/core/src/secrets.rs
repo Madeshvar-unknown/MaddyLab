@@ -14,6 +14,7 @@ const SERVICE: &str = "maddylab";
 /// The earlier fork name filed accounts under `studybot`. Reads and deletes
 /// look there too, so keys saved before the rename keep working; new writes
 /// go to `SERVICE`.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 const LEGACY_SERVICES: &[&str] = &["studybot"];
 
 /// Where secrets go. `Os` is the platform keychain; `Memory` and `None` exist

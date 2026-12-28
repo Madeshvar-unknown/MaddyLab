@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 #[cfg(desktop)]
 use std::sync::Arc;
 
-use maddylab_core::settings::{self, Settings};
+use maddylab_core::notebook;
 #[cfg(desktop)]
-use maddylab_core::{notebook, pdf};
+use maddylab_core::pdf;
+use maddylab_core::settings::{self, Settings};
 #[cfg(desktop)]
 use tauri::webview::DownloadEvent;
 use tauri::webview::NewWindowResponse;
