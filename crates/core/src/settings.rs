@@ -393,11 +393,16 @@ impl Settings {
     /// The saved key for a provider, else its environment variable.
     /// OpenRouter also falls back to the common `OPENROUTER_API_KEY` name.
     pub fn key(&self, env_name: &str) -> Option<String> {
-        let env_value = |name: &str| std::env::var(name).ok().filter(|k| !k.trim().is_empty());
+        let env_value = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+        };
         self.keys
             .get(env_name)
-            .filter(|k| !k.trim().is_empty())
-            .cloned()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
             .or_else(|| env_value(env_name))
             .or_else(|| {
                 (env_name == "OPEN_ROUTER_API_KEY")
