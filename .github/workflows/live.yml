@@ -28,12 +28,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang libdbus-1-dev pkg-config
       # The Rust version and components come from rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # GGML_NATIVE changes what is compiled, so it is part of the cache key.
+          env-vars: GGML
       - run: scripts/fetch-pdfium.sh
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       # --nocapture lets the warning of a skipped check reach the run's page:
       # YouTube and DuckDuckGo turn away many of GitHub's addresses.
       - run: cargo test -p maddylab-core --test live --locked -- --nocapture
@@ -54,6 +59,12 @@ jobs:
   e2e:
     runs-on: ubuntu-24.04
     steps:
+      - name: Check DEEPSEEK_API_KEY secret
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "::error::DEEPSEEK_API_KEY secret is not set. Add it under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries
         run: sudo apt-get update && sudo apt-get install -y cmake clang libdbus-1-dev pkg-config
