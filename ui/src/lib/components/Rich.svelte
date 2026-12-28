@@ -126,4 +126,20 @@
 		padding: 0;
 		background: none;
 	}
+	/* Phones: scroll wider tables horizontally instead of crushing words mid-syllable. */
+	@media (max-width: 640px) {
+		table {
+			width: max-content;
+			min-width: 100%;
+			max-width: none;
+			table-layout: auto;
+		}
+		th,
+		td {
+			min-width: 7rem;
+			max-width: 16rem;
+			padding: 0.55rem 0.65rem;
+			overflow-wrap: break-word;
+		}
+	}
 </style>

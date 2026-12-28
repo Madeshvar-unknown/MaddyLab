@@ -8,6 +8,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { easeOut } from '#lib/motion.ts';
 	import { replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { SIGN_IN_EVENT, signInNeeded, takeTokenFromUrl } from '#lib/api.ts';
 	import { Notifications } from '#lib/notifications.svelte.ts';
 	import SignIn from '#lib/components/SignIn.svelte';
@@ -53,7 +54,13 @@
 {#if signingIn}<SignIn />{:else}
 	{@render children()}
 	<!-- Kept mounted so the last toast can finish its exit; empty means no height. -->
-	<section class="toasts" aria-label="Notifications" aria-live="polite">
+	<section
+		class="toasts"
+		class:below-head={/^\/n\/[^/]+\/?$/.test(page.url.pathname)}
+		class:below-rail={page.url.pathname.startsWith('/settings')}
+		aria-label="Notifications"
+		aria-live="polite"
+	>
 		{#each notifications.items as note (note.id)}
 			<div
 				class="toast"
@@ -116,5 +123,38 @@
 
 	.toast button {
 		flex: none;
+	}
+	@media (pointer: coarse) {
+		.toast button {
+			min-height: 2.25rem;
+		}
+	}
+
+	/* Phones: show notices clear of the bottom strip, composer, and keyboard,
+	   and below sticky headers so they never block navigation taps. */
+	@media (max-width: 719px) {
+		.toasts {
+			top: max(0.75rem, env(safe-area-inset-top));
+			right: 1rem;
+			bottom: auto;
+			left: 1rem;
+			width: auto;
+			pointer-events: none;
+		}
+		.toasts.below-head {
+			top: calc(3.75rem + env(safe-area-inset-top));
+		}
+		.toasts.below-rail {
+			top: calc(6.25rem + env(safe-area-inset-top));
+		}
+		.toast {
+			pointer-events: auto;
+		}
+		@keyframes toast-in {
+			from {
+				opacity: 0;
+				transform: translateY(-0.5rem);
+			}
+		}
 	}
 </style>

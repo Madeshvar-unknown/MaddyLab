@@ -499,4 +499,44 @@
 			font-size: var(--t-l);
 		}
 	}
+	@media (max-width: 640px) {
+		.page {
+			width: calc(100% - 2rem);
+		}
+		.masthead {
+			gap: var(--s-2);
+			align-items: center;
+			flex-wrap: wrap;
+		}
+		.masthead-tools {
+			gap: 0.85rem;
+			align-items: center;
+		}
+		.title-row {
+			margin-bottom: 1.75rem;
+			flex-wrap: wrap;
+		}
+		.new input {
+			flex: 1 1 100%;
+		}
+		.entry {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 0.25rem;
+		}
+		.leader {
+			display: none;
+		}
+		.count {
+			font-size: var(--t-xs);
+		}
+	}
+	@media (pointer: coarse) {
+		.masthead :global(a),
+		.settings {
+			display: inline-flex;
+			align-items: center;
+			min-height: 2.5rem;
+		}
+	}
 </style>

@@ -690,5 +690,14 @@
 		.keys {
 			display: none;
 		}
+		.action,
+		.link {
+			min-height: 2.25rem;
+			padding: 0.45rem 0.15rem;
+		}
+		.siglum-button {
+			min-width: 2.25rem;
+			min-height: 2.25rem;
+		}
 	}
 </style>

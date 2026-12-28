@@ -35,11 +35,13 @@
 	let newTitle = $state('');
 	let deleting = $state(false);
 	let exporting = $state(false);
+	let moreOpen = $state(false);
 	let titleError = $state<string | null>(null);
 	let titleVisible = $state(true);
 	let heading = $state<HTMLElement>();
 	let renameButton = $state<HTMLButtonElement>();
 	let deleteButton = $state<HTMLButtonElement>();
+	let moreButton = $state<HTMLButtonElement>();
 	let cancelDelete = $state<HTMLButtonElement>();
 
 	// On phones the header keeps the notebook's name once its title scrolls away.
@@ -82,6 +84,15 @@
 		deleteButton?.focus();
 	}
 
+	function closeMore() {
+		moreOpen = false;
+	}
+
+	function runMore(action: () => void) {
+		moreOpen = false;
+		action();
+	}
+
 	async function saveTitle(event: SubmitEvent) {
 		event.preventDefault();
 		if (!notebook) return;
@@ -104,6 +115,16 @@
 	}
 </script>
 
+<svelte:window
+	onkeydown={(e) => {
+		if (moreOpen && e.key === 'Escape') {
+			e.preventDefault();
+			moreOpen = false;
+			moreButton?.focus();
+		}
+	}}
+/>
+
 <header class="head" inert={covered}>
 	<a class="back" href="/">Notebooks</a>
 	{#if notebook}
@@ -116,13 +137,14 @@
 				{/if}
 				<button
 					class="action quiet"
+					class:styled={notebook.chat.goal !== 'default'}
 					aria-label="Answer style{notebook.chat.goal !== 'default' ? `: ${STYLE_NAMES[notebook.chat.goal]}` : ''}"
 					onclick={onstyle}
 				>
-					<span class="long">Answer style</span><span class="short">Style</span>{#if notebook.chat.goal !== 'default'}: {STYLE_NAMES[notebook.chat.goal]}{/if}
+					<span class="long">Answer style</span><span class="short">Style</span>{#if notebook.chat.goal !== 'default'}<span class="goal-name">: {STYLE_NAMES[notebook.chat.goal]}</span>{/if}
 				</button>
 				{#if exporting}
-					<span class="export-group">
+					<span class="export-group desktop-tool">
 						<button
 							class="action"
 							onclick={() => {
@@ -146,10 +168,34 @@
 						<button class="action quiet" onclick={() => (exporting = false)}>Cancel</button>
 					</span>
 				{:else}
-					<button class="action quiet" onclick={() => (exporting = true)}>Export</button>
+					<button class="action quiet desktop-tool" onclick={() => (exporting = true)}>Export</button>
 				{/if}
-				<button class="action quiet" bind:this={renameButton} onclick={startRename}>Rename</button>
-				<button class="action quiet" bind:this={deleteButton} onclick={startDelete}>Delete</button>
+				<button class="action quiet desktop-tool" bind:this={renameButton} onclick={startRename}>Rename</button>
+				<button class="action quiet desktop-tool" bind:this={deleteButton} onclick={startDelete}>Delete</button>
+				<span class="more-wrap">
+					<button
+						type="button"
+						class="action quiet more-toggle"
+						bind:this={moreButton}
+						aria-label="More notebook actions"
+						aria-haspopup="menu"
+						aria-expanded={moreOpen}
+						onclick={() => (moreOpen = !moreOpen)}
+					>
+						More
+					</button>
+					{#if moreOpen}
+						<button type="button" class="menu-scrim" tabindex="-1" aria-label="Close menu" onclick={closeMore}></button>
+						<div class="more-menu" role="menu" aria-label="Notebook actions">
+							<button type="button" role="menuitem" onclick={() => runMore(onexportzip)}>Export ZIP</button>
+							{#if notebook.sources.length > 0}
+								<button type="button" role="menuitem" onclick={() => runMore(onexportbib)}>Export BibTeX</button>
+							{/if}
+							<button type="button" role="menuitem" onclick={() => runMore(startRename)}>Rename</button>
+							<button type="button" role="menuitem" class="danger" onclick={() => runMore(startDelete)}>Delete</button>
+						</div>
+					{/if}
+				</span>
 			</span>
 		{/if}
 	{/if}
@@ -225,6 +271,7 @@
 		color: var(--ink);
 	}
 	.head-title {
+		flex: 1 1 auto;
 		min-width: 0;
 		overflow: hidden;
 		color: var(--ink);
@@ -238,9 +285,62 @@
 	}
 	.tools {
 		display: flex;
+		flex: none;
 		gap: 1.25rem;
 		align-items: baseline;
 		margin-left: auto;
+	}
+	.more-wrap {
+		display: none;
+		position: relative;
+	}
+	.menu-scrim {
+		position: fixed;
+		inset: 0;
+		z-index: 20;
+		border: 0;
+		background: transparent;
+	}
+	.more-menu {
+		position: absolute;
+		top: calc(100% + 0.35rem);
+		right: 0;
+		z-index: 21;
+		display: flex;
+		flex-direction: column;
+		min-width: 11.5rem;
+		padding: 0.35rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--r-md);
+		background: var(--raised);
+		box-shadow: var(--shadow-2);
+	}
+	.more-menu button {
+		display: flex;
+		align-items: center;
+		min-height: 2.75rem;
+		padding: 0.5rem 0.75rem;
+		border: 0;
+		border-radius: var(--r-sm);
+		background: none;
+		color: var(--ink);
+		font-size: var(--t-s);
+		font-style: normal;
+		font-weight: 500;
+		text-align: left;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.more-menu button:hover,
+	.more-menu button:focus-visible {
+		background: var(--hover);
+	}
+	.more-menu button.danger {
+		margin-top: 0.2rem;
+		border-top: 1px solid var(--line);
+		border-radius: 0 0 var(--r-sm) var(--r-sm);
+		padding-top: 0.7rem;
+		color: var(--danger);
 	}
 	.export-group {
 		display: inline-flex;
@@ -368,6 +468,13 @@
 		}
 	}
 
+	/* Below 900px the inline tools leave too little room for a readable title. */
+	@media (max-width: 899px) {
+		.head-title {
+			display: none;
+		}
+	}
+
 	@media (max-width: 719px) {
 		.head {
 			margin-inline: -1rem;
@@ -389,8 +496,8 @@
 		}
 	}
 
-	/* Phones: the tools keep one line and scroll, so the last one (Delete)
-	   stays whole instead of being squeezed or clipped. */
+	/* Phones: keep Search, Style and a More menu on one uncluttered line so
+	   Export, Rename and Delete are never clipped or hidden off-screen. */
 	@media (max-width: 640px) {
 		.head {
 			gap: 0.75rem;
@@ -400,18 +507,41 @@
 			flex: none;
 		}
 		.tools {
-			flex: 1 1 auto;
-			min-width: 0;
 			align-items: center;
-			gap: 0.75rem;
-			padding-right: 0.75rem;
-			padding-bottom: 0.15rem;
-			overflow-x: auto;
-			scrollbar-width: none;
-			-webkit-overflow-scrolling: touch;
+			gap: 0.9rem;
 		}
-		.tools::-webkit-scrollbar {
+		.desktop-tool {
 			display: none;
+		}
+		.more-wrap {
+			display: inline-flex;
+			align-items: center;
+		}
+		.more-toggle {
+			display: inline-flex;
+			align-items: center;
+			gap: 0.2rem;
+			color: var(--ink);
+			font-style: normal;
+			font-weight: 500;
+		}
+		.more-toggle::after {
+			content: '▾';
+			font-size: 0.75em;
+			color: var(--ink-2);
+		}
+		.goal-name {
+			display: none;
+		}
+		.action.styled::after {
+			content: '';
+			display: inline-block;
+			width: 0.35rem;
+			height: 0.35rem;
+			margin-left: 0.3rem;
+			border-radius: 50%;
+			background: var(--rubric);
+			vertical-align: 0.15em;
 		}
 	}
 </style>

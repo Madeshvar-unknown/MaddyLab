@@ -1038,5 +1038,30 @@
 			border-radius: var(--r-lg) var(--r-lg) 0 0;
 			padding-bottom: env(safe-area-inset-bottom);
 		}
+		select {
+			height: var(--control-h);
+			font-size: var(--t-s);
+		}
+	}
+	@media (max-width: 420px) {
+		.inline {
+			flex-direction: column;
+		}
+		.inline > input:not([type='file'], [type='checkbox']) {
+			flex: none;
+			width: 100%;
+		}
+	}
+	@media (pointer: coarse) {
+		.folder-pick,
+		summary {
+			min-height: 2.5rem;
+		}
+		.folder-pick {
+			padding: 0.45rem 0.35rem;
+		}
+		summary {
+			padding: 0.45rem 0;
+		}
 	}
 </style>

@@ -320,4 +320,24 @@
 		-webkit-line-clamp: 3;
 		line-clamp: 3;
 	}
+	@media (max-width: 719px) {
+		.tabs {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		.tabs::-webkit-scrollbar {
+			display: none;
+		}
+		.tabs button {
+			flex: none;
+			white-space: nowrap;
+		}
+	}
+	@media (pointer: coarse) {
+		.tabs button {
+			min-height: 2.25rem;
+			padding: 0.45rem 0.1rem;
+		}
+	}
 </style>

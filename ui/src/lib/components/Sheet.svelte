@@ -195,14 +195,16 @@
 			border: 0;
 			background: var(--scrim);
 		}
-		.pane {
+		.pane,
+		.pane.wide {
 			width: min(30rem, 92vw);
 		}
 	}
 
 	/* Phones: a bottom sheet. */
 	@media (max-width: 719px) {
-		.pane {
+		.pane,
+		.pane.wide {
 			top: auto;
 			left: 0;
 			width: auto;

@@ -617,6 +617,10 @@
 			align-items: center;
 			min-width: 0;
 			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		.contents:not(.open) .sources-part::-webkit-scrollbar {
+			display: none;
 		}
 		.contents:not(.open) ol {
 			display: flex;
@@ -663,8 +667,10 @@
 		}
 		.open .toggle {
 			position: absolute;
-			top: 1rem;
-			right: 1rem;
+			top: 0.75rem;
+			right: 0.75rem;
+			min-height: 2.5rem;
+			padding: 0.45rem 0.65rem;
 		}
 		.scrim {
 			display: block;

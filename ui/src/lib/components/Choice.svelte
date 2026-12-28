@@ -72,4 +72,32 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
 	}
+	@media (max-width: 640px) {
+		.options {
+			display: flex;
+			max-width: 100%;
+			width: fit-content;
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		.options::-webkit-scrollbar {
+			display: none;
+		}
+		label {
+			flex: none;
+			padding: 0.42rem 0.5rem;
+		}
+	}
+	@media (max-width: 420px) {
+		label {
+			padding-inline: 0.44rem;
+			font-size: 0.8125rem;
+		}
+	}
+	@media (pointer: coarse) {
+		label {
+			padding-block: 0.5rem;
+		}
+	}
 </style>

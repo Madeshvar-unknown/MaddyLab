@@ -1095,6 +1095,7 @@
 	}
 	input {
 		flex: 1;
+		width: 100%;
 		min-width: 0;
 		height: var(--control-h);
 		padding: 0 0.75rem;
@@ -1246,12 +1247,13 @@
 	}
 	@media (pointer: coarse) {
 		.action {
-			padding: 0.35rem 0;
+			min-height: 2.25rem;
+			padding: 0.45rem 0.2rem;
 		}
 	}
 
-	/* A phone has no room for a column: the rail becomes a strip above the
-	   module, starting with the way back to the library. */
+	/* A phone has no room for a column: the rail becomes a compact top bar with
+	   the way back above the four section tabs so none are clipped. */
 	@media (max-width: 62rem) {
 		.shell {
 			grid-template-columns: minmax(0, 1fr);
@@ -1260,15 +1262,18 @@
 			display: none;
 		}
 		.rail {
-			position: static;
-			flex-direction: row;
-			align-items: center;
-			gap: 0.75rem;
+			position: sticky;
+			top: 0;
+			z-index: 5;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0.45rem;
 			height: auto;
 			max-height: none;
-			padding: 0.55rem clamp(1rem, 4vw, 2.5rem);
-			overflow-x: auto;
+			padding: 0.55rem 1rem 0.6rem;
+			overflow-x: visible;
 			border-bottom: 1px solid var(--line);
+			background: var(--page);
 		}
 		/* The section name lives in the strip, so the heading itself is only
 		   for screen readers here. */
@@ -1285,12 +1290,22 @@
 		}
 		.rail ol {
 			flex-direction: row;
-			gap: 2px;
+			gap: 0.25rem;
+			overflow-x: auto;
+			scrollbar-width: none;
 		}
-		.rail button,
+		.rail ol::-webkit-scrollbar {
+			display: none;
+		}
 		.rail .back {
+			align-self: flex-start;
 			margin-left: 0;
-			padding: 0.4rem 0.7rem;
+			padding: 0.35rem 0;
+			white-space: nowrap;
+		}
+		.rail button {
+			margin-left: 0;
+			padding: 0.45rem 0.72rem;
 			white-space: nowrap;
 		}
 		.rail button.on {
@@ -1298,12 +1313,22 @@
 			box-shadow: none;
 		}
 		.body {
-			padding-top: 2rem;
+			padding: 1.75rem 1rem 4rem;
 		}
 	}
 	@media (max-width: 40rem) {
 		.block {
 			padding-top: 1.25rem;
+		}
+		.model > .inline,
+		.sub-field > .inline,
+		.key {
+			flex-wrap: wrap;
+		}
+		.model > .inline > input,
+		.sub-field > .inline > input,
+		.key > input {
+			flex: 1 1 100%;
 		}
 		.row {
 			flex-wrap: wrap;

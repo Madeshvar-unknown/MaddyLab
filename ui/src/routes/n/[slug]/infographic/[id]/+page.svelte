@@ -280,10 +280,14 @@
 		font-style: italic;
 	}
 	.back {
+		max-width: 100%;
+		overflow: hidden;
 		margin-right: auto;
 		padding: 0.3rem 0;
 		color: var(--ink-2);
 		text-decoration: none;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.back::before {
 		content: '‹ ';
@@ -291,6 +295,7 @@
 	}
 	.tools {
 		display: flex;
+		flex: none;
 		gap: 1.25rem;
 	}
 	.action {
@@ -301,6 +306,7 @@
 		font-size: inherit;
 		font-style: normal;
 		font-weight: 600;
+		white-space: nowrap;
 		cursor: pointer;
 		transition: color var(--dur) var(--ease);
 	}
@@ -330,5 +336,36 @@
 	.problem {
 		margin-top: 3rem;
 		color: var(--danger);
+	}
+	@media (max-width: 640px) {
+		.head {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0.45rem;
+		}
+		.back {
+			align-self: flex-start;
+			margin-right: 0;
+		}
+		.tools {
+			flex-wrap: wrap;
+			gap: 0.45rem;
+		}
+		.tools .action {
+			min-height: 2.25rem;
+			padding: 0.45rem 0.78rem;
+			border: 1px solid var(--line-strong);
+			border-radius: 999px;
+			background: var(--raised);
+			font-size: var(--t-xs);
+		}
+		.poster {
+			margin-top: 1.75rem;
+		}
+	}
+	@media (pointer: coarse) {
+		.back {
+			padding: 0.55rem 0;
+		}
 	}
 </style>

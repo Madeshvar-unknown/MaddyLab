@@ -334,4 +334,27 @@
 		font-style: italic;
 		color: var(--ink-2);
 	}
+	@media (max-width: 719px) {
+		.toolbar {
+			flex-wrap: nowrap;
+			gap: 0.25rem 0.9rem;
+			overflow-x: auto;
+			scrollbar-width: none;
+			-webkit-overflow-scrolling: touch;
+		}
+		.toolbar::-webkit-scrollbar {
+			display: none;
+		}
+		.tool {
+			flex: none;
+			white-space: nowrap;
+		}
+	}
+	@media (pointer: coarse) {
+		.action,
+		.tool {
+			min-height: 2.25rem;
+			padding: 0.45rem 0.15rem;
+		}
+	}
 </style>

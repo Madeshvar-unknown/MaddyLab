@@ -221,9 +221,13 @@
 		font-style: italic;
 	}
 	.back {
+		max-width: 100%;
+		overflow: hidden;
 		padding: 0.3rem 0;
 		color: var(--ink-2);
 		text-decoration: none;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.back::before {
 		content: '‹ ';
@@ -231,6 +235,7 @@
 	}
 	.tools {
 		display: flex;
+		flex: none;
 		gap: 1.25rem;
 		margin-left: auto;
 	}
@@ -242,6 +247,7 @@
 		font-size: inherit;
 		font-style: normal;
 		font-weight: 600;
+		white-space: nowrap;
 		cursor: pointer;
 		transition: color var(--dur) var(--ease);
 	}
@@ -399,11 +405,40 @@
 			padding-inline: 1rem;
 		}
 	}
-	/* Phones: leave the fixed Ask about this bar its place plus the safe area,
-	   so the last topic is never hidden under it. */
+	/* Phones: stack the truncated back link above single-line pill actions,
+	   and leave the fixed Ask about this bar its place plus the safe area. */
 	@media (max-width: 640px) {
 		.page {
 			padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+		}
+		.head {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0.45rem;
+		}
+		.back {
+			align-self: flex-start;
+		}
+		.tools {
+			flex-wrap: wrap;
+			gap: 0.45rem;
+			margin-left: 0;
+		}
+		.tools .action {
+			min-height: 2.25rem;
+			padding: 0.45rem 0.78rem;
+			border: 1px solid var(--line-strong);
+			border-radius: 999px;
+			background: var(--raised);
+			font-size: var(--t-xs);
+		}
+		h1 {
+			margin-top: 1.75rem;
+		}
+	}
+	@media (pointer: coarse) {
+		.back {
+			padding: 0.55rem 0;
 		}
 	}
 </style>

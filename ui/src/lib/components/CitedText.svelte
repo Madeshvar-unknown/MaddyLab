@@ -142,4 +142,13 @@
 	.unverified .siglum {
 		color: var(--ink-2);
 	}
+	@media (pointer: coarse) {
+		.sources summary {
+			min-height: 2.25rem;
+			padding-block: 0.45rem;
+		}
+		.entry {
+			padding: 0.5rem 0;
+		}
+	}
 </style>

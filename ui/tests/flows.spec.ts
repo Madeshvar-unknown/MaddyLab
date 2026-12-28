@@ -519,3 +519,62 @@ test('a notebook read online is still there after the connection drops', async (
 	await expect(page.locator('.apparatus .entry:not(.unverified)').first()).toBeVisible();
 	await context.setOffline(false);
 });
+
+test('phone layout keeps the notebook header menu, composer, and settings tabs inside the viewport', async ({ page, request }) => {
+	const longTitle = 'Early Modern European Diplomacy & Evolutionary Ornithology';
+	const made = await (await request.post('/api/notebooks', { headers: auth, data: { title: longTitle } })).json();
+	await request.post(`/api/notebooks/${made.slug}/sources/text`, { headers: auth, data: { title: 'Riflebirds', text: BOWERS } });
+	await request.put('/api/settings', {
+		headers: auth,
+		data: {
+			chat_model: WRITER,
+			helper_model: '',
+			thinking: 'default',
+			profiles: [{ name: 'Fast Draft', model: WRITER, thinking: 'off' }],
+			model_server: MODEL_SERVER
+		}
+	});
+
+	await page.setViewportSize({ width: 360, height: 800 });
+	await page.goto(`/n/${made.slug}#token=${TOKEN}`);
+	await expect(page.getByLabel('Question')).toBeVisible();
+
+	// Zero horizontal overflow, and Ask stays inside the composer frame.
+	const layout = await page.evaluate(() => {
+		const composer = document.querySelector('.composer')?.getBoundingClientRect();
+		const askBtn = Array.from(document.querySelectorAll('.composer button')).find((b) => b.textContent?.trim() === 'Ask')?.getBoundingClientRect();
+		return {
+			overflow: document.documentElement.scrollWidth - window.innerWidth,
+			askInside: !!composer && !!askBtn && askBtn.right <= composer.right + 1
+		};
+	});
+	expect(layout.overflow).toBeLessThanOrEqual(1);
+	expect(layout.askInside).toBe(true);
+
+	// The More menu exposes Export, Rename, and Delete without clipping the header.
+	await page.getByRole('button', { name: 'More notebook actions' }).click();
+	const menu = page.getByRole('menu', { name: 'Notebook actions' });
+	await expect(menu.getByRole('menuitem', { name: 'Export ZIP' })).toBeVisible();
+	await expect(menu.getByRole('menuitem', { name: 'Export BibTeX' })).toBeVisible();
+	await expect(menu.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
+	await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(menu).toBeHidden();
+
+	// Settings fits all four section tabs and keeps inputs full width inside the page.
+	await page.goto(`/settings#token=${TOKEN}`);
+	await expect(page.getByLabel('Model for answers')).toBeVisible();
+	const settingsOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+	expect(settingsOverflow).toBeLessThanOrEqual(1);
+	const nav = page.getByRole('navigation', { name: 'Settings sections' });
+	for (const label of ['Model', 'Sources', 'Delivery', 'API keys']) {
+		await expect(nav.getByRole('button', { name: label, exact: true })).toBeVisible();
+	}
+	await nav.getByRole('button', { name: 'Delivery', exact: true }).click();
+	const fromWidth = await page.evaluate(() => {
+		const el = document.getElementById('email-from')?.getBoundingClientRect();
+		const parent = document.getElementById('email-from')?.parentElement?.getBoundingClientRect();
+		return el && parent ? el.width / parent.width : 0;
+	});
+	expect(fromWidth).toBeGreaterThan(0.95);
+});

@@ -139,12 +139,15 @@
 		display: flex;
 		gap: 0.65rem;
 		align-items: center;
+		min-width: 0;
 	}
 	.controls button {
+		flex: none;
 		min-width: 4.5rem;
 	}
 	.profile-select {
 		max-width: 9.5rem;
+		min-width: 0;
 		height: var(--control-h-sm);
 		padding: 0 0.45rem;
 		border: 1px solid var(--field-border);
@@ -192,18 +195,39 @@
 		color: var(--ink-2);
 	}
 
-	/* Phones: the question gets the full width; options and the button go below. */
+	/* Phones: the question gets the full width; options wrap cleanly inside
+	   the frame so Ask never overflows, and selects stay 16px to avoid iOS zoom. */
 	@media (max-width: 719px) {
 		.composer {
 			flex-wrap: wrap;
-			padding: 0.5rem 0.5rem 0.5rem 0.85rem;
+			padding: 0.5rem 0.55rem 0.55rem 0.85rem;
 		}
 		textarea {
 			flex-basis: 100%;
 		}
 		.controls {
-			flex: 1;
-			justify-content: space-between;
+			flex: 1 1 100%;
+			flex-wrap: wrap;
+			gap: 0.45rem 0.65rem;
+		}
+		.profile-select {
+			flex: 1 1 8rem;
+			max-width: 100%;
+			height: var(--control-h);
+			font-size: var(--t-s);
+		}
+		.controls button {
+			margin-left: auto;
+		}
+	}
+	@media (pointer: coarse) {
+		.profile-select {
+			height: var(--control-h);
+			font-size: var(--t-s);
+		}
+		.deep {
+			min-height: 2.5rem;
+			padding: 0.45rem 0.15rem;
 		}
 	}
 </style>

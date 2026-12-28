@@ -19,6 +19,24 @@
 	let notes = $state(false);
 	let stage = $state<HTMLElement>();
 	let exportProblem = $state<string | null>(null);
+	let touchStartX: number | null = null;
+	let touchStartY: number | null = null;
+
+	function swipeStart(e: TouchEvent) {
+		if (e.touches.length !== 1) return;
+		touchStartX = e.touches[0].clientX;
+		touchStartY = e.touches[0].clientY;
+	}
+
+	function swipeEnd(e: TouchEvent) {
+		if (touchStartX === null || touchStartY === null || e.changedTouches.length !== 1) return;
+		const dx = e.changedTouches[0].clientX - touchStartX;
+		const dy = e.changedTouches[0].clientY - touchStartY;
+		touchStartX = null;
+		touchStartY = null;
+		if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+		go(dx < 0 ? at + 1 : at - 1);
+	}
 
 	onMount(async () => {
 		try {
@@ -102,10 +120,20 @@
 		<a class="back" href="/n/{encodeURIComponent(slug)}">{notebookTitle || 'Notebook'}</a>
 		{#if deck}
 			<span class="tools">
-				<button class="action" onclick={() => (notes = !notes)}>{notes ? 'Hide notes' : 'Speaker notes'}</button>
+				<button
+					class="action"
+					aria-label={notes ? 'Hide notes' : 'Speaker notes'}
+					onclick={() => (notes = !notes)}
+				>
+					<span class="long">{notes ? 'Hide notes' : 'Speaker notes'}</span><span class="short">{notes ? 'Hide notes' : 'Notes'}</span>
+				</button>
 				<button class="action" onclick={() => stage?.requestFullscreen()}>Present</button>
-				<button class="action" onclick={() => print()}>Print or save as PDF</button>
-				<button class="action" onclick={exportPptx}>Download PowerPoint</button>
+				<button class="action" aria-label="Print or save as PDF" onclick={() => print()}>
+					<span class="long">Print or save as PDF</span><span class="short">PDF</span>
+				</button>
+				<button class="action" aria-label="Download PowerPoint" onclick={exportPptx}>
+					<span class="long">Download PowerPoint</span><span class="short">PPTX</span>
+				</button>
 			</span>
 		{/if}
 	</nav>
@@ -119,7 +147,15 @@
 		<p class="lede">Opening the slides…</p>
 	{:else if slide}
 		<h1>{deck.title}</h1>
-		<div class="stage" bind:this={stage} role="region" aria-label="Slide {at + 1} of {slides.length}" aria-live="polite">
+		<div
+			class="stage"
+			bind:this={stage}
+			role="region"
+			aria-label="Slide {at + 1} of {slides.length}"
+			aria-live="polite"
+			ontouchstart={swipeStart}
+			ontouchend={swipeEnd}
+		>
 			{@render face(slide, at + 1)}
 		</div>
 		<div class="controls">
@@ -130,7 +166,7 @@
 		{#if notes && slide.notes}
 			<section class="notes" aria-label="Speaker notes"><p>{slide.notes}</p></section>
 		{/if}
-		<p class="hint">Arrow keys move between slides.</p>
+		<p class="hint"><span class="long">Arrow keys move between slides.</span><span class="short">Swipe the slide or tap Previous and Next.</span></p>
 		<!-- Every slide, one per printed page. -->
 		<div class="printed" aria-hidden="true">
 			{#each slides as s, i (i)}{@render face(s, i + 1, true)}{/each}
@@ -155,11 +191,17 @@
 		font-style: italic;
 	}
 	.back {
+		max-width: 100%;
+		overflow: hidden;
 		margin-right: auto;
 		padding: 0.3rem 0;
 		color: var(--ink-2);
 		text-decoration: none;
+		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.short {
+		display: none;
 	}
 	.back::before {
 		content: '‹ ';
@@ -324,34 +366,34 @@
 			font-size: var(--t-xs);
 		}
 	}
-	/* Phones: the back link takes its own line and the actions become one
-	   scrollable row of pills, so Present and Speaker notes come first and
-	   nothing is squeezed onto two lines. */
+	/* Phones: the back link takes its own truncated line and the actions become
+	   concise pills that fit on one screen without clipping. */
 	@media (max-width: 640px) {
 		.head {
 			flex-direction: column;
 			flex-wrap: nowrap;
 			align-items: stretch;
-			gap: 0.35rem;
+			gap: 0.45rem;
 		}
 		.back {
 			align-self: flex-start;
 			margin-right: 0;
 		}
-		.tools {
-			flex-wrap: nowrap;
-			gap: 0.5rem;
-			padding-bottom: 0.15rem;
-			overflow-x: auto;
-			scrollbar-width: none;
-			-webkit-overflow-scrolling: touch;
-		}
-		.tools::-webkit-scrollbar {
+		.long {
 			display: none;
+		}
+		.short {
+			display: inline;
+		}
+		.tools {
+			flex-wrap: wrap;
+			gap: 0.45rem;
+			padding-bottom: 0.15rem;
 		}
 		.tools .action {
 			flex: none;
-			padding: 0.5rem 0.75rem;
+			min-height: 2.25rem;
+			padding: 0.45rem 0.78rem;
 			border: 1px solid var(--line-strong);
 			border-radius: 999px;
 			background: var(--raised);
@@ -366,10 +408,27 @@
 		.tools .action:active:not(:disabled) {
 			background: var(--press);
 		}
+		h1 {
+			margin: 1.75rem 0 1.25rem;
+		}
+	}
+	@media (pointer: coarse) {
+		.back,
+		.controls .action,
+		.sources summary {
+			min-height: 2.5rem;
+			padding-block: 0.55rem;
+		}
+		.hint .long {
+			display: none;
+		}
+		.hint .short {
+			display: inline;
+		}
 	}
 	.controls {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
 		padding: 0.9rem 0 0;
 		font-size: var(--t-s);

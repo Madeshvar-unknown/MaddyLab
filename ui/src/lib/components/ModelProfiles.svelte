@@ -218,4 +218,10 @@
 			margin-left: 0;
 		}
 	}
+	@media (pointer: coarse) {
+		.action {
+			min-height: 2.25rem;
+			padding: 0.45rem 0.25rem;
+		}
+	}
 </style>

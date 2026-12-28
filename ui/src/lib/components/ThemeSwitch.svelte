@@ -60,4 +60,9 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
 	}
+	@media (pointer: coarse) {
+		label {
+			padding: 0.4rem 0.58rem;
+		}
+	}
 </style>
