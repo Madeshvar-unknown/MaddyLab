@@ -164,21 +164,7 @@ impl Index {
             report.removed += 1;
         }
         for source in nb.sources.iter().filter(|s| !indexed.contains(&s.id)) {
-            let read = guarded(|| {
-                let doc = nb.extract(source)?;
-                let markdown = matches!(
-                    source.kind,
-                    SourceKind::Markdown
-                        | SourceKind::Web
-                        | SourceKind::Docx
-                        | SourceKind::Epub
-                        | SourceKind::Youtube
-                        | SourceKind::Audio
-                );
-                let chunks = chunk::split(&doc, markdown);
-                Ok((doc, chunks))
-            });
-            match read {
+            match extract_source(nb, source) {
                 Ok((doc, chunks)) => {
                     self.insert(&source.id, &doc, &chunks)?;
                     report.added.push((source.id.clone(), chunks.len()));
@@ -394,6 +380,28 @@ fn row_to_chunk(r: &rusqlite::Row) -> rusqlite::Result<ChunkRow> {
         page_end: r.get(5)?,
         section: r.get(6)?,
         text: r.get(7)?,
+    })
+}
+
+/// Extracts and chunks one source, turning any panic into a failure for that
+/// source so a bad document cannot wedge the whole notebook.
+pub fn extract_source(
+    nb: &Notebook,
+    source: &crate::notebook::Source,
+) -> Result<(Doc, Vec<Chunk>)> {
+    guarded(|| {
+        let doc = nb.extract(source)?;
+        let markdown = matches!(
+            source.kind,
+            SourceKind::Markdown
+                | SourceKind::Web
+                | SourceKind::Docx
+                | SourceKind::Epub
+                | SourceKind::Youtube
+                | SourceKind::Audio
+        );
+        let chunks = chunk::split(&doc, markdown);
+        Ok((doc, chunks))
     })
 }
 

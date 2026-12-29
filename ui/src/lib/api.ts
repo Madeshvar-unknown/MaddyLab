@@ -30,6 +30,7 @@ export type NotificationFeed = {
 };
 
 export type SourceKind = 'pdf' | 'markdown' | 'text' | 'web' | 'docx' | 'epub' | 'youtube' | 'audio';
+export type IndexStatus = 'pending' | 'indexing' | 'ready' | 'failed';
 
 export type Source = {
 	id: string;
@@ -41,6 +42,8 @@ export type Source = {
 	pages: number | null;
 	chunks: number;
 	error: string | null;
+	/** Indexing lifecycle for background extraction on large uploads. */
+	status?: IndexStatus;
 	/** Left out of answers and study material. */
 	excluded: boolean;
 	/** A recording's transcription, until its transcript is ready. */
@@ -65,6 +68,8 @@ export type Notebook = {
 	already?: string[];
 	/** Files or playlist items skipped during a batch import. */
 	skipped?: string[];
+	/** Background source extraction and indexing, while sources are pending. */
+	indexing?: Progress;
 	/** Embedding of new passages for search by meaning, until every passage has a vector. */
 	embedding?: Progress;
 	/** Background work that stopped with a problem, until it is forgotten. */
@@ -143,6 +148,7 @@ export type Progress =
 	| { stage: 'listening'; done: number; total: number | null }
 	| { stage: 'embedding'; done: number; total: number }
 	| { stage: 'reading'; done: number; total: number }
+	| { stage: 'indexing'; done: number; total: number }
 	| { stage: 'failed'; problem: string };
 export type Slide = { title: string; points: string[]; notes?: string; citations: Citation[] };
 /** A figure (head = value), an event (head = date), or a takeaway (head = title). */
@@ -430,24 +436,38 @@ async function failure(res: Response): Promise<ApiError> {
 	return new ApiError(res.status, message);
 }
 
-async function fetchApi(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
+const METADATA_TIMEOUT_MS = 20_000;
+
+async function fetchApi(path: string, init: RequestInit = {}, retry = true, timeoutMs?: number): Promise<Response> {
 	const headers = new Headers(init.headers);
 	const auth = await authorization();
 	if (auth) headers.set('Authorization', auth);
-	let res = await fetch(`/api${path}`, { ...init, headers });
+	const controller = timeoutMs ? new AbortController() : null;
+	const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+	let res: Response;
+	try {
+		res = await fetch(`/api${path}`, { ...init, headers, ...(controller ? { signal: controller.signal } : {}) });
+	} catch (e) {
+		if (controller?.signal.aborted) {
+			throw new Error('The notebook took too long to respond. Background indexing may still be running — try again.');
+		}
+		throw e;
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
 	if (res.status === 401 && cookieSession && token() && retry) {
 		// The cookie can go stale after a server restart. Trade the token again,
 		// once, before asking the reader to sign in.
 		cookieSession = false;
 		cookieTrade = null;
-		return fetchApi(path, init, false);
+		return fetchApi(path, init, false, timeoutMs);
 	}
 	if (!res.ok) throw await failure(res);
 	return res;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-	const res = await fetchApi(path, init);
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+	const res = await fetchApi(path, init, true, timeoutMs);
 	if (res.status === 204) return undefined as T;
 	return res.json() as Promise<T>;
 }
@@ -474,9 +494,10 @@ export const api = {
 	},
 	notebooks: () => request<NotebookSummary[]>('/notebooks'),
 	notifications: (after: number) => request<NotificationFeed>(`/notifications?after=${after}`),
-	notebook: (slug: string) => request<Notebook>(nb(slug)),
-	chats: (slug: string) => request<ChatSummary[]>(`${nb(slug)}/chats`),
-	turns: (slug: string, chat: string) => request<Turn[]>(`${nb(slug)}/chats/${encodeURIComponent(chat)}`),
+	notebook: (slug: string) => request<Notebook>(nb(slug), {}, METADATA_TIMEOUT_MS),
+	chats: (slug: string) => request<ChatSummary[]>(`${nb(slug)}/chats`, {}, METADATA_TIMEOUT_MS),
+	turns: (slug: string, chat: string) =>
+		request<Turn[]>(`${nb(slug)}/chats/${encodeURIComponent(chat)}`, {}, METADATA_TIMEOUT_MS),
 	exportChat: async (slug: string, chat: string) =>
 		(await fetchApi(`${nb(slug)}/chats/${encodeURIComponent(chat)}/export`)).blob(),
 	/** Sends a saved conversation; `to` may hold several addresses. */
@@ -495,9 +516,9 @@ export const api = {
 	exportBibtex: async (slug: string) => (await fetchApi(`${nb(slug)}/bibtex`)).blob(),
 	exportNotebook: async (slug: string) => (await fetchApi(`${nb(slug)}/export`)).blob(),
 	rereadSource: (slug: string, id: string) => post<Notebook>(`${source(slug, id)}/reread`, {}),
-	guide: (slug: string) => request<GuideState>(`${nb(slug)}/guide`),
+	guide: (slug: string) => request<GuideState>(`${nb(slug)}/guide`, {}, METADATA_TIMEOUT_MS),
 	writeGuide: (slug: string) => post<GuideState>(`${nb(slug)}/guide`, {}),
-	notes: (slug: string) => request<NoteSummary[]>(`${nb(slug)}/notes`),
+	notes: (slug: string) => request<NoteSummary[]>(`${nb(slug)}/notes`, {}, METADATA_TIMEOUT_MS),
 	note: (slug: string, id: string) => request<Note>(`${nb(slug)}/notes/${encodeURIComponent(id)}`),
 	createNote: (slug: string, title: string, body: string) => post<Note>(`${nb(slug)}/notes`, { title, body }),
 	saveNote: (slug: string, id: string, title: string, body: string) =>
@@ -505,7 +526,7 @@ export const api = {
 	deleteNote: (slug: string, id: string) =>
 		request<void>(`${nb(slug)}/notes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 	noteToSource: (slug: string, id: string) => post<Notebook>(`${nb(slug)}/notes/${encodeURIComponent(id)}/source`, {}),
-	studio: (slug: string) => request<StudySummary[]>(`${nb(slug)}/studio`),
+	studio: (slug: string) => request<StudySummary[]>(`${nb(slug)}/studio`, {}, METADATA_TIMEOUT_MS),
 	study: (slug: string, id: string) => request<StudySet>(`${nb(slug)}/studio/${encodeURIComponent(id)}`),
 	createStudy: (
 		slug: string,

@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "local-models")]
 use crate::jobs::Progress;
-use crate::notebooks::{NotebookView, add_noting_duplicate, notebook_view};
+use crate::notebooks::{
+    NotebookView, add_noting_duplicate, notebook_view, notebook_view_fast, start_indexing,
+};
 #[cfg(feature = "local-models")]
 use crate::speech::start_transcriptions;
 use crate::{ApiError, ApiResult, AppState, Body, blocking, detached, notebook_dir, too_large};
@@ -181,14 +183,30 @@ pub(crate) async fn add_files(
                         })?;
                     }
                 }
-                Ok(NotebookView {
-                    already,
-                    skipped,
-                    ..notebook_view(&state, slug)?
-                })
+                let total_bytes: usize = files.iter().map(|(_, _, b)| b.len()).sum();
+                let large_upload = total_bytes > 2 * 1024 * 1024;
+                if large_upload {
+                    let (mut view, _) = notebook_view_fast(&state, slug.clone())?;
+                    view.already = already;
+                    view.skipped = skipped;
+                    Ok((view, true))
+                } else {
+                    Ok((
+                        NotebookView {
+                            already,
+                            skipped,
+                            ..notebook_view(&state, slug)?
+                        },
+                        false,
+                    ))
+                }
             }
         })
         .await?;
+        let (view, needs_index) = view;
+        if needs_index {
+            start_indexing(state.clone(), view.slug.clone());
+        }
         #[cfg(feature = "local-models")]
         start_transcriptions(&state, &view);
         Ok(Json(view))

@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use maddylab_core::ask;
 use maddylab_core::export;
-use maddylab_core::index::Index;
+use maddylab_core::index::{self, Index};
 use maddylab_core::notebook::{self, ChangeKind, ChatStyle, Notebook, SourceKind};
 use maddylab_core::retrieve::{self, PassageHit};
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,15 @@ pub(crate) async fn list_notebooks(
     .await
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum IndexStatus {
+    Pending,
+    Indexing,
+    Ready,
+    Failed,
+}
+
 #[derive(Serialize)]
 pub(crate) struct SourceView {
     pub(crate) id: String,
@@ -106,6 +115,8 @@ pub(crate) struct SourceView {
     chunks: u32,
     /// Left out of answers and study material.
     excluded: bool,
+    /// Indexing status so mobile clients can render metadata before extraction finishes.
+    status: IndexStatus,
     /// Why the source couldn't be indexed, if it couldn't.
     error: Option<String>,
     /// A recording's transcription, until its transcript is ready.
@@ -131,6 +142,9 @@ pub(crate) struct NotebookView {
     /// Files or playlist entries skipped during a batch import.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) skipped: Vec<String>,
+    /// Background source extraction and indexing, while sources are pending.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) indexing: Option<Progress>,
     /// Embedding of chunks for search by meaning, while some have no vector.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) embedding: Option<Progress>,
@@ -139,23 +153,287 @@ pub(crate) struct NotebookView {
     pub(crate) failures: Vec<Failure>,
 }
 
+/// Returns lightweight notebook metadata immediately without blocking on the
+/// per-notebook lock or synchronous PDF/document extraction. Any unindexed
+/// sources are queued on a background task.
 pub(crate) async fn notebook(
     State(state): State<AppState>,
     UrlPath(slug): UrlPath<String>,
 ) -> ApiResult<Json<NotebookView>> {
-    let view = blocking({
+    let (view, needs_index) = blocking({
         let state = state.clone();
-        move || {
-            notebook_dir(&state.library, &slug)?;
-            let lock = state.lock_for(&slug);
-            let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            notebook_view(&state, slug)
-        }
+        move || notebook_view_fast(&state, slug)
     })
     .await?;
+    if needs_index {
+        start_indexing(state.clone(), view.slug.clone());
+    }
     #[cfg(feature = "local-models")]
     start_transcriptions(&state, &view);
     Ok(Json(view))
+}
+
+/// Lightweight, non-syncing notebook view: reads `notebook.toml` and whatever
+/// rows are already in SQLite (WAL mode), never running document extraction.
+pub(crate) fn notebook_view_fast(
+    state: &AppState,
+    slug: String,
+) -> ApiResult<(NotebookView, bool)> {
+    let dir = notebook_dir(&state.library, &slug)?;
+    let nb = Notebook::open(&dir)?;
+    let index = Index::open(&nb.index_path())?;
+    let indexed = index.source_ids()?;
+    let counts = index.chunk_counts()?;
+    let index_key = format!("{slug}/indexing");
+    let active_indexing = state.job(&index_key);
+    let mut needs_index = indexed
+        .iter()
+        .any(|id| !nb.sources.iter().any(|s| &s.id == id));
+    let mut pending_count = 0usize;
+    let mut sources = Vec::new();
+    for s in &nb.sources {
+        let is_indexed = indexed.contains(&s.id);
+        let untranscribed = s.kind == SourceKind::Audio
+            && !nb.transcript_path(s).exists()
+            && !nb.transcript_failure_path(s).exists();
+        let src_key = format!("{slug}/sources/{}", s.id);
+        let src_job = state.job(&src_key);
+        let transcribing = untranscribed.then(|| src_job.clone().unwrap_or(Progress::Waiting));
+        let reading = match &src_job {
+            Some(p @ Progress::Reading { .. } | p @ Progress::Downloading { .. })
+                if s.kind == SourceKind::Pdf && !is_indexed =>
+            {
+                Some(p.clone())
+            }
+            _ => None,
+        };
+        let failed_msg = match &src_job {
+            Some(Progress::Failed { problem }) if !is_indexed => Some(problem.clone()),
+            _ => None,
+        };
+        let status = if is_indexed {
+            IndexStatus::Ready
+        } else if failed_msg.is_some() {
+            IndexStatus::Failed
+        } else if matches!(
+            src_job,
+            Some(
+                Progress::Indexing { .. } | Progress::Reading { .. } | Progress::Downloading { .. }
+            )
+        ) {
+            pending_count += 1;
+            needs_index = true;
+            IndexStatus::Indexing
+        } else {
+            pending_count += 1;
+            if transcribing.is_none() {
+                needs_index = true;
+            }
+            IndexStatus::Pending
+        };
+        let scanned = s.kind == SourceKind::Pdf
+            && (nb.ocr_path(s).exists() || nb.ocr_failure_path(s).exists() || reading.is_some());
+        sources.push(SourceView {
+            id: s.id.clone(),
+            title: s.title.clone(),
+            kind: s.kind,
+            letter: s.letter.clone(),
+            color: s.color,
+            url: s.url.clone(),
+            pages: if is_indexed {
+                index.pages(&s.id)?
+            } else {
+                None
+            },
+            chunks: counts.get(&s.id).copied().unwrap_or(0),
+            excluded: s.excluded,
+            status,
+            error: failed_msg,
+            transcribing,
+            reading,
+            scanned,
+        });
+    }
+    let indexing = if pending_count > 0 {
+        Some(active_indexing.unwrap_or(Progress::Indexing {
+            done: 0,
+            total: pending_count,
+        }))
+    } else {
+        None
+    };
+    #[cfg(feature = "local-models")]
+    let embedding = {
+        let unembedded = index.vector_count()? < index.chunk_count()?;
+        unembedded.then(|| {
+            state
+                .job(&format!("{slug}/embedding"))
+                .unwrap_or(Progress::Waiting)
+        })
+    };
+    #[cfg(not(feature = "local-models"))]
+    let embedding = None;
+    let failures = state.job_failures(&slug);
+    let view = NotebookView {
+        slug,
+        title: nb.title,
+        chat: nb.chat,
+        sources,
+        already: Vec::new(),
+        skipped: Vec::new(),
+        indexing,
+        embedding,
+        failures,
+    };
+    #[cfg(feature = "local-models")]
+    {
+        if pending_count == 0 {
+            start_embedding(state, &view);
+        }
+        start_reading(state, &view);
+    }
+    Ok((view, needs_index))
+}
+
+/// Extracts and indexes any unindexed sources in the background so opening a
+/// notebook with large files never blocks HTTP requests or the mobile WebView.
+pub(crate) fn start_indexing(state: AppState, slug: String) {
+    let key = format!("{slug}/indexing");
+    if !state.claim_job(&key) {
+        return;
+    }
+    tokio::spawn(async move {
+        let result = run_indexing(state.clone(), slug.clone(), key.clone()).await;
+        if let Err(e) = result {
+            state.report(&key)(Progress::Failed { problem: e.1 });
+        } else {
+            state.finish_job(&key);
+        }
+    });
+}
+
+async fn run_indexing(state: AppState, slug: String, key: String) -> ApiResult<()> {
+    let progress = state.report(&key);
+    let (stale, pending) = blocking({
+        let (state, slug) = (state.clone(), slug.clone());
+        move || {
+            let dir = notebook_dir(&state.library, &slug)?;
+            let nb = Notebook::open(&dir)?;
+            let index = Index::open(&nb.index_path())?;
+            let indexed = index.source_ids()?;
+            let stale: Vec<String> = indexed
+                .iter()
+                .filter(|id| !nb.sources.iter().any(|s| &s.id == *id))
+                .cloned()
+                .collect();
+            let pending: Vec<notebook::Source> = nb
+                .sources
+                .iter()
+                .filter(|s| {
+                    !indexed.contains(&s.id)
+                        && !matches!(
+                            state.job(&format!("{slug}/sources/{}", s.id)),
+                            Some(Progress::Failed { .. })
+                        )
+                        && !(s.kind == SourceKind::Audio
+                            && !nb.transcript_path(s).exists()
+                            && !nb.transcript_failure_path(s).exists())
+                })
+                .cloned()
+                .collect();
+            Ok((stale, pending))
+        }
+    })
+    .await?;
+
+    if !stale.is_empty() {
+        blocking({
+            let (state, slug) = (state.clone(), slug.clone());
+            move || {
+                let lock = state.lock_for(&slug);
+                let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                let nb = Notebook::open(&notebook_dir(&state.library, &slug)?)?;
+                let mut index = Index::open(&nb.index_path())?;
+                for id in &stale {
+                    let _ = index.remove(id);
+                }
+                Ok(())
+            }
+        })
+        .await?;
+    }
+
+    let total = pending.len();
+    if total == 0 {
+        return Ok(());
+    }
+    progress(Progress::Indexing { done: 0, total });
+
+    for (done, source) in pending.into_iter().enumerate() {
+        let src_key = format!("{slug}/sources/{}", source.id);
+        let src_id = source.id.clone();
+        state.report(&src_key)(Progress::Indexing { done: 0, total: 1 });
+        // Extract outside the per-notebook lock so large PDFs do not stall
+        // reads or metadata calls while PDFium parses.
+        let outcome = blocking({
+            let (state, slug) = (state.clone(), slug.clone());
+            move || {
+                let dir = notebook_dir(&state.library, &slug)?;
+                let nb = Notebook::open(&dir)?;
+                Ok(index::extract_source(&nb, &source))
+            }
+        })
+        .await?;
+
+        match outcome {
+            Ok((doc, chunks)) => {
+                blocking({
+                    let (state, slug) = (state.clone(), slug.clone());
+                    move || {
+                        let lock = state.lock_for(&slug);
+                        let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                        let nb = Notebook::open(&notebook_dir(&state.library, &slug)?)?;
+                        let mut index = Index::open(&nb.index_path())?;
+                        if !index.source_ids()?.contains(&src_id) {
+                            index.insert(&src_id, &doc, &chunks)?;
+                        }
+                        Ok(())
+                    }
+                })
+                .await?;
+                state.finish_job(&src_key);
+            }
+            Err(e) => {
+                #[cfg(feature = "local-models")]
+                let is_scanned = matches!(e, maddylab_core::Error::Scanned);
+                #[cfg(not(feature = "local-models"))]
+                let is_scanned = false;
+                if is_scanned {
+                    state.report(&src_key)(Progress::Waiting);
+                    #[cfg(feature = "local-models")]
+                    {
+                        if let Ok((view, _)) = notebook_view_fast(&state, slug.clone()) {
+                            start_reading(&state, &view);
+                        }
+                    }
+                } else {
+                    state.report(&src_key)(Progress::Failed {
+                        problem: e.to_string(),
+                    });
+                }
+            }
+        }
+        progress(Progress::Indexing {
+            done: done + 1,
+            total,
+        });
+    }
+
+    #[cfg(feature = "local-models")]
+    if let Ok((view, _)) = notebook_view_fast(&state, slug) {
+        start_embedding(&state, &view);
+    }
+    Ok(())
 }
 
 /// The notebook with its sources, after bringing the index up to date, with
@@ -178,6 +456,18 @@ pub(crate) fn notebook_view(state: &AppState, slug: String) -> ApiResult<Noteboo
         };
         let transcribing = untranscribed.then(job);
         let reading = report.scanned.contains(&s.id).then(job);
+        let error = report
+            .failed
+            .iter()
+            .find(|(id, _)| *id == s.id && transcribing.is_none() && reading.is_none())
+            .map(|(_, e)| e.clone());
+        let status = if transcribing.is_some() || reading.is_some() {
+            IndexStatus::Pending
+        } else if error.is_some() {
+            IndexStatus::Failed
+        } else {
+            IndexStatus::Ready
+        };
         let scanned = s.kind == SourceKind::Pdf
             && (nb.ocr_path(s).exists() || nb.ocr_failure_path(s).exists() || reading.is_some());
         sources.push(SourceView {
@@ -190,11 +480,8 @@ pub(crate) fn notebook_view(state: &AppState, slug: String) -> ApiResult<Noteboo
             pages: index.pages(&s.id)?,
             chunks: counts.get(&s.id).copied().unwrap_or(0),
             excluded: s.excluded,
-            error: report
-                .failed
-                .iter()
-                .find(|(id, _)| *id == s.id && transcribing.is_none() && reading.is_none())
-                .map(|(_, e)| e.clone()),
+            status,
+            error,
             transcribing,
             reading,
             scanned,
@@ -219,6 +506,7 @@ pub(crate) fn notebook_view(state: &AppState, slug: String) -> ApiResult<Noteboo
         sources,
         already: Vec::new(),
         skipped: Vec::new(),
+        indexing: None,
         embedding,
         failures,
     };

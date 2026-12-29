@@ -87,3 +87,14 @@ export function embeddingNote(p: Progress): string {
 		return `Indexing by meaning, ${Math.floor((p.done / p.total) * 100)}%. Keyword search works meanwhile.`;
 	return 'Waiting to index by meaning';
 }
+
+/** Where background source extraction/indexing is, for the notebook banner. */
+export function indexingNote(p: Progress): string {
+	if (p.stage === 'failed') return `Indexing failed: ${p.problem}`;
+	if (p.stage === 'indexing' && p.total > 0) {
+		return p.done > 0
+			? `Indexing sources (${p.done} of ${p.total} done)…`
+			: `Indexing ${p.total === 1 ? '1 source' : `${p.total} sources`} in the background…`;
+	}
+	return 'Preparing sources in the background…';
+}

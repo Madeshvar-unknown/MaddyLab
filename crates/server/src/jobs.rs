@@ -35,6 +35,8 @@ pub(crate) enum Progress {
     Embedding { done: u64, total: u64 },
     /// Pages of a scanned PDF read by OCR so far.
     Reading { done: usize, total: usize },
+    /// Sources extracted and indexed into SQLite so far.
+    Indexing { done: usize, total: usize },
     /// Stopped with this problem.
     Failed { problem: String },
 }
@@ -89,7 +91,6 @@ impl Jobs {
     }
 
     /// Marks a job as queued; false when it is already under way.
-    #[cfg_attr(not(feature = "local-models"), allow(dead_code))]
     pub(crate) fn claim(&self, key: &str) -> bool {
         let mut jobs = self.lock();
         Self::prune(&mut jobs);
@@ -158,7 +159,6 @@ impl Jobs {
 
 impl AppState {
     /// Marks a job as queued; false when it is already under way.
-    #[cfg_attr(not(feature = "local-models"), allow(dead_code))]
     pub(crate) fn claim_job(&self, key: &str) -> bool {
         self.jobs.claim(key)
     }
@@ -167,13 +167,11 @@ impl AppState {
         self.jobs.get(key)
     }
 
-    #[cfg_attr(not(feature = "local-models"), allow(dead_code))]
     pub(crate) fn report(&self, key: &str) -> impl Fn(Progress) + Send + Sync + 'static {
         let (jobs, key) = (self.jobs.clone(), key.to_string());
         move |stage| jobs.report(&key, stage)
     }
 
-    #[cfg_attr(not(feature = "local-models"), allow(dead_code))]
     pub(crate) fn finish_job(&self, key: &str) {
         self.jobs.finish(key);
     }
