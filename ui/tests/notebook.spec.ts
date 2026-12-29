@@ -324,7 +324,7 @@ test.describe('background status overlays', () => {
 		expect(await passage?.evaluate((node) => node.isConnected)).toBe(true);
 	});
 
-	test('the phone strip shows indexing as a line along its edge and the contents say it in words', async ({ page }) => {
+	test('the mobile sidebar drawer shows indexing progress in words', async ({ page }) => {
 		await notebookWithArticle(page);
 		await page.keyboard.press('Escape');
 		await page.route('**/api/notebooks/*', async (route) => {
@@ -334,15 +334,10 @@ test.describe('background status overlays', () => {
 		});
 		await page.reload();
 		await page.setViewportSize({ width: 412, height: 915 });
+		await page.getByRole('button', { name: 'Open sidebar' }).click();
 		const contents = page.getByRole('complementary', { name: 'Contents' });
 		const note = contents.getByRole('status');
 		await expect(note).toHaveText(/Indexing by meaning, 61%/);
-		const strip = await contents.boundingBox();
-		const noteInStrip = await note.boundingBox();
-		expect(noteInStrip!.y + noteInStrip!.height).toBeLessThanOrEqual(strip!.y + strip!.height);
-		expect(noteInStrip!.y).toBeGreaterThanOrEqual(strip!.y);
-		await expect(contents.locator('.index-line')).toHaveCSS('background-size', /^61% /);
-		await page.getByRole('button', { name: 'Contents' }).click();
 		const noteInContents = await note.boundingBox();
 		expect(noteInContents!.width).toBeGreaterThan(200);
 	});

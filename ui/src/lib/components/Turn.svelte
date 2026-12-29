@@ -129,7 +129,7 @@
 
 <article class="turn" class:fill aria-busy={writing} bind:this={article}>
 	<div class="user-row">
-		<h2 class="user-bubble">{turn.question}</h2>
+		<h2 class="question user-bubble">{turn.question}</h2>
 	</div>
 
 	<div class="assistant-body">

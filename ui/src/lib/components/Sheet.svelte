@@ -91,7 +91,7 @@
 		top: 0;
 		right: 0;
 		bottom: 0;
-		z-index: 11;
+		z-index: 20;
 		display: flex;
 		flex-direction: column;
 		width: var(--pane-width, 30rem);
@@ -191,7 +191,7 @@
 			display: block;
 			position: fixed;
 			inset: 0;
-			z-index: 10;
+			z-index: 19;
 			border: 0;
 			background: var(--scrim);
 		}

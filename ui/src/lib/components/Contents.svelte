@@ -260,7 +260,7 @@
 						<button type="button" class="link" onclick={() => onexclude(off, false)}>Switch all on</button>
 					</p>
 				{/if}
-				<button type="button" class="add-row" onclick={pick(onadd)} aria-label="Add sources">
+				<button type="button" class="add-row" onclick={pick(onadd)}>
 					<span aria-hidden="true">+</span> Add a source
 				</button>
 			</section>
@@ -284,7 +284,7 @@
 								</li>
 							{/each}
 							{#each writing as run, i (i)}
-								<li class="pending-row">
+								<li class="pending pending-row">
 									<span class="row-title">{WRITING[run.kind]}</span>
 									{#if run.detail}<span class="meta">{run.detail}</span>{/if}
 									<span class="progress" aria-hidden="true"></span>
@@ -319,7 +319,7 @@
 								</li>
 							{/each}
 							{#each reports as name, i (i)}
-								<li class="pending-row">
+								<li class="pending pending-row">
 									<span class="row-title">Writing a {name}…</span>
 									<span class="progress" aria-hidden="true"></span>
 								</li>

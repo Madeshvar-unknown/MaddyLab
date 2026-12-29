@@ -96,21 +96,28 @@ test('a conversation exports as Markdown with its citation, and a notebook as Bi
 	await open(page, slug);
 	await ask(page, 'What does the riflebird collect?');
 
+	await page.getByRole('button', { name: 'Notebook options' }).click();
 	const [chat] = await Promise.all([
 		page.waitForEvent('download'),
-		page.getByRole('button', { name: 'Export Markdown' }).click()
+		page.getByRole('menuitem', { name: 'Export Markdown' }).click()
 	]);
 	const markdown = await readFile(await chat.path(), 'utf8');
 	expect(markdown).toContain('## 1. What does the riflebird collect?');
 	expect(markdown).toContain('[^1]: **[A] Riflebirds** — "The satin riflebird decorates its bower"');
 
-	await page.getByRole('button', { name: 'Export', exact: true }).click();
-	const [bibtex] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'BibTeX' }).click()]);
+	await page.getByRole('button', { name: 'Notebook options' }).click();
+	const [bibtex] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('menuitem', { name: 'Export BibTeX' }).click()
+	]);
 	expect(bibtex.suggestedFilename()).toBe(`${slug}.bib`);
 	expect(await readFile(await bibtex.path(), 'utf8')).toContain('title = {Riflebirds}');
 
-	await page.getByRole('button', { name: 'Export', exact: true }).click();
-	const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'ZIP' }).click()]);
+	await page.getByRole('button', { name: 'Notebook options' }).click();
+	const [zip] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('menuitem', { name: 'Export ZIP' }).click()
+	]);
 	expect(zip.suggestedFilename()).toBe(`${slug}.zip`);
 	expect((await readFile(await zip.path())).subarray(0, 2).toString()).toBe('PK');
 });
@@ -182,7 +189,9 @@ test('a saved profile carries its model and its thinking into a question', async
 
 	// Picked for one question, the profile's model answers it, at the profile's thinking level.
 	await open(page, slug);
+	await page.getByRole('button', { name: 'Add source or search options' }).click();
 	await page.getByLabel('Model profile').selectOption('Careful');
+	await page.keyboard.press('Escape');
 	await page.getByLabel('Question').fill('What ended the Thirty Years War?');
 	await page.getByLabel('Question').press('Enter');
 	await page.getByRole('button', { name: 'Show thinking' }).click();
@@ -419,7 +428,8 @@ test('a saved conversation is sent by email with a format, and errors stay inlin
 		await route.fulfill({ json: { sent: true } });
 	});
 
-	await page.getByRole('button', { name: 'Send by email' }).click();
+	await page.getByRole('button', { name: 'Notebook options' }).click();
+	await page.getByRole('menuitem', { name: 'Send by email' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Send by email' });
 	await expect(dialog).toBeVisible();
 	const recipient = dialog.getByLabel('Recipient');
@@ -539,10 +549,10 @@ test('phone layout keeps the notebook header menu, composer, and settings tabs i
 	await page.goto(`/n/${made.slug}#token=${TOKEN}`);
 	await expect(page.getByLabel('Question')).toBeVisible();
 
-	// Zero horizontal overflow, and Ask stays inside the composer frame.
+	// Zero horizontal overflow, and Ask stays inside the composer pill frame.
 	const layout = await page.evaluate(() => {
-		const composer = document.querySelector('.composer')?.getBoundingClientRect();
-		const askBtn = Array.from(document.querySelectorAll('.composer button')).find((b) => b.textContent?.trim() === 'Ask')?.getBoundingClientRect();
+		const composer = document.querySelector('form.pill')?.getBoundingClientRect();
+		const askBtn = document.querySelector('form.pill button[aria-label="Ask"]')?.getBoundingClientRect();
 		return {
 			overflow: document.documentElement.scrollWidth - window.innerWidth,
 			askInside: !!composer && !!askBtn && askBtn.right <= composer.right + 1
@@ -551,13 +561,13 @@ test('phone layout keeps the notebook header menu, composer, and settings tabs i
 	expect(layout.overflow).toBeLessThanOrEqual(1);
 	expect(layout.askInside).toBe(true);
 
-	// The More menu exposes Export, Rename, and Delete without clipping the header.
-	await page.getByRole('button', { name: 'More notebook actions' }).click();
+	// The options menu exposes Export, Rename, and Delete without clipping the header.
+	await page.getByRole('button', { name: 'Notebook options' }).click();
 	const menu = page.getByRole('menu', { name: 'Notebook actions' });
 	await expect(menu.getByRole('menuitem', { name: 'Export ZIP' })).toBeVisible();
 	await expect(menu.getByRole('menuitem', { name: 'Export BibTeX' })).toBeVisible();
 	await expect(menu.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
-	await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+	await expect(menu.getByRole('menuitem', { name: 'Delete notebook' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(menu).toBeHidden();
 
