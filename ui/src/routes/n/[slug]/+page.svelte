@@ -16,6 +16,7 @@
 	import { Additions } from '#lib/additions.svelte.ts';
 	import { Conversation, scroller } from '#lib/conversation.svelte.ts';
 	import { downloadBlob } from '#lib/drop.ts';
+	import { indexingNote } from '#lib/format.ts';
 	import { Notices, type Notice } from '#lib/notices.svelte.ts';
 	import { ReportDrafts } from '#lib/reports.svelte.ts';
 	import { SheetState } from '#lib/sheet.svelte.ts';
@@ -41,8 +42,8 @@
 	const slug = $derived(page.params.slug ?? '');
 	// Below this width there is no margin, so passages open in a sheet over the text.
 	const narrow = new MediaQuery('max-width: 959px');
-	// From this width the contents are a column; below it they open over the page.
-	const wide = new MediaQuery('min-width: 1240px');
+	// From this width the sidebar is a standing column; below it it opens as a drawer.
+	const wide = new MediaQuery('min-width: 960px');
 
 	let notebook = $state<Notebook | null>(null);
 	let error = $state<string | null>(null);
@@ -56,6 +57,7 @@
 	let guideError = $state<string | null>(null);
 
 	let contentsOpen = $state(false);
+	let sidebarCollapsed = $state(false);
 	let addDialog: AddSources;
 	let studyDialog: StudyDialog;
 	let styleDialog: StyleDialog;
@@ -116,17 +118,23 @@
 	async function load() {
 		error = null;
 		try {
-			const [nb, chatList, noteList, guideState] = await Promise.all([
-				api.notebook(slug),
+			// Load lightweight notebook metadata first so the header and source
+			// list render immediately without waiting for chats, guide, or studio.
+			const nb = await api.notebook(slug);
+			notebook = nb;
+			const [chatRes, noteRes, guideRes] = await Promise.allSettled([
 				api.chats(slug),
 				api.notes(slug),
 				api.guide(slug),
 				studio.refresh()
 			]);
-			notebook = nb;
+			const chatList = chatRes.status === 'fulfilled' ? chatRes.value : [];
+			const noteList = noteRes.status === 'fulfilled' ? noteRes.value : [];
+			const guideState = guideRes.status === 'fulfilled' ? guideRes.value : null;
 			talk.chats = chatList;
 			notes = noteList;
 			guide = guideState;
+			if (chatRes.status === 'rejected') notices.failed(chatRes.reason);
 			api.settings()
 				.then((s) => {
 					profiles = s.profiles;
@@ -135,7 +143,16 @@
 				.catch(() => {});
 			const wanted = page.url.searchParams.get('c');
 			talk.chat = chatList.find((c) => c.id === wanted)?.id ?? chatList[0]?.id ?? null;
-			talk.turns = talk.chat ? await api.turns(slug, talk.chat) : [];
+			if (talk.chat) {
+				try {
+					talk.turns = await api.turns(slug, talk.chat);
+				} catch (e) {
+					talk.turns = [];
+					notices.failed(e);
+				}
+			} else {
+				talk.turns = [];
+			}
 			await tick();
 			if (talk.turns.length) scroller().scrollTop = scroller().scrollHeight;
 			const here = talk.chat ? `${page.url.pathname}?c=${encodeURIComponent(talk.chat)}` : page.url.pathname;
@@ -186,9 +203,13 @@
 		}
 	}
 
-	// Recordings are transcribed, scans read, and passages embedded in the background; check on them until done.
+	// Recordings are transcribed, scans read, sources indexed, and passages embedded in the background.
 	const background = $derived(
-		(notebook?.sources.some((s) => s.transcribing || s.reading) ?? false) ||
+		(notebook?.sources.some(
+			(s) => s.transcribing || s.reading || s.status === 'pending' || s.status === 'indexing'
+		) ??
+			false) ||
+			(notebook?.indexing !== undefined && notebook.indexing.stage !== 'failed') ||
 			(notebook?.embedding !== undefined && notebook.embedding.stage !== 'failed')
 	);
 	$effect(() => {
@@ -199,10 +220,17 @@
 
 	/** Takes a changed notebook; a changed set of sources makes the overview out of date. */
 	function updateNotebook(next: Notebook) {
-		// A recording or scan counts once its text is written, as on the server.
+		// A recording, scan, or pending upload counts once its text is indexed, as on the server.
 		const key = (nb: Notebook | null) =>
 			(nb?.sources ?? [])
-				.filter((s) => !s.excluded && !s.transcribing && !s.reading)
+				.filter(
+					(s) =>
+						!s.excluded &&
+						!s.transcribing &&
+						!s.reading &&
+						s.status !== 'pending' &&
+						s.status !== 'indexing'
+				)
 				.map((s) => s.id)
 				.sort()
 				.join();
@@ -333,20 +361,7 @@
 
 {#if notebook && notebook.sources.length > 0}<a class="skip" href="#question">Skip to the question</a>{/if}
 
-<div class="spread">
-	<NotebookHeading
-		{notebook}
-		{error}
-		{covered}
-		onretry={load}
-		oncontents={() => (contentsOpen = true)}
-		onsearch={() => sheet.open({ search: true })}
-		onstyle={() => notebook && styleDialog.show(notebook.chat)}
-		onexportzip={() => download(api.exportNotebook(slug), `${slug}.zip`)}
-		onexportbib={() => download(api.exportBibtex(slug), `${slug}.bib`)}
-		onrenamed={(next) => (notebook = next)}
-	/>
-
+<div class="shell" class:pane-open={showingPane && !modal}>
 	<Contents
 		sources={notebook?.sources ?? []}
 		embedding={notebook?.embedding}
@@ -362,6 +377,7 @@
 		writing={studio.writing}
 		reports={reports.writing}
 		bind:open={contentsOpen}
+		bind:collapsed={sidebarCollapsed}
 		onadd={() => addDialog.show()}
 		onopen={openSource}
 		onexclude={exclude}
@@ -379,103 +395,106 @@
 					: studyDialog.show(kind)}
 	/>
 
-	<main class="text" inert={covered}>
-		{#if notebook}
-			{#each notebook.failures ?? [] as failure}
-				<p class="notice problem" role="alert">{failure.what} failed: {failure.problem}</p>
-			{/each}
-			{#if notices.notice && notebook.sources.length === 0}{@render noticeLine(notices.notice)}{/if}
-			{#if notebook.sources.length === 0 && additions.pending.length === 0}
-				<div class="start">
-					<p>Add a PDF, a link, or pasted text to start. You can also drop files anywhere on this page.</p>
-					<button class="btn btn-primary" bind:this={startButton} onclick={() => addDialog.show()}>Add sources</button>
-				</div>
-			{:else if talk.turns.length === 0 && !talk.live}
-				<Guide
-					state={guide}
-					writing={guideWriting}
-					error={guideError}
-					{sources}
-					active={sheet.pane && 'citations' in sheet.pane ? sheet.pane.citations : null}
-					onopen={sheet.openCitations}
-					onask={(question) => talk.ask(question, false)}
-				/>
-			{/if}
-			{#each talk.turns as turn, i (i)}
-				<TurnView
-					{slug}
-					{turn}
-					number={i + 1}
-					fill={talk.askedHere && !talk.live && i === talk.turns.length - 1}
-					{sources}
-					active={sheet.pane && 'citations' in sheet.pane ? sheet.pane.citations : null}
-					onopen={sheet.openCitations}
-					onsave={() => talk.saveAnswer(turn)}
-					onopennote={talk.savedNotes.has(turn.ts) ? () => sheet.open({ noteId: talk.savedNotes.get(turn.ts)! }) : undefined}
-				/>
-			{/each}
-			{#if talk.turns.length && !talk.live}
-				<p class="chat-tools">
-					<button class="action quiet" aria-label="New conversation" onclick={talk.startNew}>
-						<span class="long">New conversation</span><span class="short">New chat</span>
-					</button>
-					<button
-						class="action quiet"
-						aria-label="Export Markdown"
-						onclick={() => talk.chat && download(api.exportChat(slug, talk.chat), `${slug}-${talk.chat}.md`)}
-					>
-						<span class="long">Export Markdown</span><span class="short">Export</span>
-					</button>
-					<button
-						class="action quiet"
-						aria-label="Send by email"
-						onclick={() => {
-							const chat = talk.chats.find((c) => c.id === talk.chat);
-							if (talk.chat) emailDialog.show(talk.chat, chat?.title ?? '');
-						}}
-					>
-						<span class="long">Send by email</span><span class="short">Email</span>
-					</button>
-					<button class="action quiet" aria-label="Delete this conversation" onclick={talk.remove}>
-						<span class="long">Delete this conversation</span><span class="short">Delete</span>
-					</button>
-				</p>
-			{/if}
-			{#if talk.live}
-				<TurnView
-					{slug}
-					turn={talk.live}
-					number={talk.turns.length + 1}
-					{sources}
-					active={sheet.pane && 'citations' in sheet.pane ? sheet.pane.citations : null}
-					live
-					fill
-					error={talk.liveError}
-					stopped={talk.liveStopped}
-					reading={talk.reading}
-					thinking={talk.thinking}
-					since={talk.liveSince}
-					onopen={sheet.openCitations}
-					onretry={talk.retry}
-				/>
-			{/if}
-			{#if notebook.sources.length > 0}
-				<div class="composer-dock">
-					<!-- Beside the composer, where the eye is on every screen size. -->
-					{#if notices.notice}{@render noticeLine(notices.notice)}{/if}
-					<Composer
-						bind:this={composer}
-						sourceCount={included}
-						busy={talk.busy}
-						{profiles}
-						bind:selectedProfile
-						onask={talk.ask}
-						onstop={talk.stop}
+	<div class="main-col">
+		<NotebookHeading
+			{notebook}
+			{error}
+			{covered}
+			{sidebarCollapsed}
+			hasChat={talk.turns.length > 0 && !talk.live}
+			onretry={load}
+			oncontents={() => (wide.current ? (sidebarCollapsed = !sidebarCollapsed) : (contentsOpen = true))}
+			onsearch={() => sheet.open({ search: true })}
+			onstyle={() => notebook && styleDialog.show(notebook.chat)}
+			onexportzip={() => download(api.exportNotebook(slug), `${slug}.zip`)}
+			onexportbib={() => download(api.exportBibtex(slug), `${slug}.bib`)}
+			onnewchat={talk.startNew}
+			onexportchat={() => talk.chat && download(api.exportChat(slug, talk.chat), `${slug}-${talk.chat}.md`)}
+			onemailchat={() => {
+				const chat = talk.chats.find((c) => c.id === talk.chat);
+				if (talk.chat) emailDialog.show(talk.chat, chat?.title ?? '');
+			}}
+			ondeletechat={talk.remove}
+			onrenamed={(next) => (notebook = next)}
+		/>
+
+		<main class="text" inert={covered}>
+			{#if notebook}
+				{#if notebook.indexing}
+					<p class="notice" class:problem={notebook.indexing.stage === 'failed'} role={notebook.indexing.stage === 'failed' ? 'alert' : 'status'}>
+						{indexingNote(notebook.indexing)}
+					</p>
+				{/if}
+				{#each notebook.failures ?? [] as failure}
+					<p class="notice problem" role="alert">{failure.what} failed: {failure.problem}</p>
+				{/each}
+				{#if notices.notice && notebook.sources.length === 0}{@render noticeLine(notices.notice)}{/if}
+				{#if notebook.sources.length === 0 && additions.pending.length === 0}
+					<div class="start">
+						<p>Add a PDF, a link, or pasted text to start. You can also drop files anywhere on this page.</p>
+						<button class="btn btn-primary" bind:this={startButton} onclick={() => addDialog.show()}>Add sources</button>
+					</div>
+				{:else if talk.turns.length === 0 && !talk.live}
+					<Guide
+						state={guide}
+						writing={guideWriting}
+						error={guideError}
+						{sources}
+						active={sheet.pane && 'citations' in sheet.pane ? sheet.pane.citations : null}
+						onopen={sheet.openCitations}
+						onask={(question) => talk.ask(question, false)}
 					/>
-				</div>
+				{/if}
+				{#each talk.turns as turn, i (i)}
+					<TurnView
+						{slug}
+						{turn}
+						number={i + 1}
+						fill={talk.askedHere && !talk.live && i === talk.turns.length - 1}
+						{sources}
+						active={sheet.pane && 'citations' in sheet.pane ? sheet.pane.citations : null}
+						onopen={sheet.openCitations}
+						onsave={() => talk.saveAnswer(turn)}
+						onopennote={talk.savedNotes.has(turn.ts) ? () => sheet.open({ noteId: talk.savedNotes.get(turn.ts)! }) : undefined}
+					/>
+				{/each}
+				{#if talk.live}
+					<TurnView
+						{slug}
+						turn={talk.live}
+						number={talk.turns.length + 1}
+						{sources}
+						active={sheet.pane && 'citations' in sheet.pane ? sheet.pane.citations : null}
+						live
+						fill
+						error={talk.liveError}
+						stopped={talk.liveStopped}
+						reading={talk.reading}
+						thinking={talk.thinking}
+						since={talk.liveSince}
+						onopen={sheet.openCitations}
+						onretry={talk.retry}
+					/>
+				{/if}
+				{#if notebook.sources.length > 0}
+					<div class="composer-dock">
+						<!-- Beside the composer, where the eye is on every screen size. -->
+						{#if notices.notice}{@render noticeLine(notices.notice)}{/if}
+						<Composer
+							bind:this={composer}
+							sourceCount={included}
+							busy={talk.busy}
+							{profiles}
+							bind:selectedProfile
+							onask={talk.ask}
+							onstop={talk.stop}
+							onadd={() => addDialog.show()}
+						/>
+					</div>
+				{/if}
 			{/if}
-		{/if}
-	</main>
+		</main>
+	</div>
 
 	{#if sheet.pane && 'search' in sheet.pane}
 		<SearchPane
@@ -600,24 +619,20 @@
 <EmailChatDialog bind:this={emailDialog} {slug} />
 
 <style>
-	/* A centered spread: sources | text | margin. The margin column stays
-	   empty in the grid; the passage sheet covers it, so the text never moves. */
-	.spread {
-		--sources: 15rem;
-		--sources-gap: 3.5rem;
-		--spread: calc(var(--sources) + var(--sources-gap) + var(--measure) + var(--margin-gap) + var(--margin));
-		/* From just past the text column's right edge to the window's edge. */
-		--pane-width: clamp(20rem, calc(50vw - var(--spread) / 2 + var(--margin-gap) / 2 + var(--margin)), 36rem);
-		display: grid;
-		grid-template-columns: var(--sources) var(--sources-gap) var(--measure) calc(var(--margin-gap) + var(--margin));
-		grid-template-rows: auto auto 1fr;
-		grid-template-areas:
-			'head head head head'
-			'sources . title .'
-			'sources . text .';
-		width: var(--spread);
+	/* ChatGPT-style shell: collapsible left sidebar + centered main column. */
+	.shell {
+		--pane-width: clamp(20rem, 32vw, 34rem);
+		display: flex;
 		min-height: 100dvh;
-		margin-inline: auto;
+		width: 100%;
+		background: var(--page);
+	}
+	.main-col {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		min-height: 100dvh;
 	}
 	.skip {
 		position: fixed;
@@ -634,38 +649,14 @@
 	.skip:focus {
 		transform: none;
 	}
-	@media (min-width: 1240px) {
-		.spread > :global(.contents) {
-			grid-area: sources;
-			position: sticky;
-			top: 3.5rem;
-			align-self: start;
-			max-height: calc(100dvh - 4rem);
-			padding: 3.75rem 0 2rem;
-			overflow-y: auto;
-		}
-	}
-	/* The contents' scrollbar sits out in the gap beside the column rather
-	   than against the checkboxes, and shows while the pointer is over it.
-	   Chromium repaints a scrollbar only when its element's own style
-	   changes, so hovering sets a property rather than styling the thumb. */
-	@media (min-width: 1240px) and (pointer: fine) {
-		.spread > :global(.contents) {
-			--scrollbar-thumb: transparent;
-			margin-right: -2rem;
-			padding-right: calc(2rem - var(--scrollbar));
-			scrollbar-gutter: stable;
-		}
-		.spread > :global(.contents:hover),
-		.spread > :global(.contents:focus-within) {
-			--scrollbar-thumb: var(--edge);
-		}
-	}
 	.text {
-		grid-area: text;
+		flex: 1;
 		display: flex;
 		flex-direction: column;
-		padding-bottom: 0;
+		width: 100%;
+		max-width: var(--measure);
+		margin: 0 auto;
+		padding: 1.5rem 1.25rem 0;
 	}
 	.action {
 		padding: 0;
@@ -688,63 +679,52 @@
 		font-weight: 400;
 		cursor: default;
 	}
-	.action.quiet {
-		color: var(--ink-2);
-		font-style: italic;
-		font-weight: 400;
-	}
-	.action.quiet:hover:not(:disabled) {
-		color: var(--ink);
+	.start {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 1.1rem;
+		margin: auto 0;
+		padding: 3rem 1rem;
+		text-align: center;
 	}
 	.start p {
-		margin: 0 0 1.25rem;
+		max-width: 28rem;
+		margin: 0;
 		color: var(--ink-2);
 		font-size: var(--t-m);
-		font-style: italic;
+		line-height: 1.6;
 	}
 	.notice {
 		margin: 0 0 0.75rem;
+		padding: 0.5rem 0.75rem;
+		border: 1px solid var(--line);
+		border-radius: var(--r-sm);
+		background: var(--sunken);
 		font-size: var(--t-s);
-		font-style: italic;
+		line-height: 1.45;
 	}
 	.start + .notice,
 	.notice:first-child {
-		margin-bottom: 2rem;
+		margin-bottom: 1.5rem;
 	}
 	.notice .action,
 	.problem .action {
 		margin-left: 0.75rem;
 	}
 	.problem {
+		border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
+		background: color-mix(in srgb, var(--danger) 6%, var(--page));
 		color: var(--danger);
-	}
-	.chat-tools {
-		display: flex;
-		gap: 1.5rem;
-		margin: 2.5rem 0 0;
-		font-size: var(--t-xs);
-	}
-	.chat-tools .short {
-		display: none;
-	}
-	.chat-tools .action {
-		padding: 0.3rem 0;
-	}
-	/* Fingers need more than the text's height to hit these. */
-	@media (pointer: coarse) {
-		.chat-tools .action {
-			padding: 0.65rem 0;
-		}
 	}
 	.composer-dock {
 		position: sticky;
 		bottom: 0;
 		margin-top: auto;
-		padding: 2rem 0 1.25rem;
-		background: linear-gradient(transparent, var(--page) 1.5rem);
+		padding: 1.25rem 0 max(0.75rem, env(safe-area-inset-bottom));
+		background: linear-gradient(transparent, var(--page) 1.1rem);
 	}
-
-
 	.studio-thinking {
 		max-height: 9rem;
 		margin: 0.4rem 0 0.75rem;
@@ -758,93 +738,12 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-
-	/* Without room for the contents column, the contents open as a drawer
-	   from the running head. */
-	@media (max-width: 1239px) {
-		.spread {
-			--spread: calc(var(--measure) + var(--margin-gap) + var(--margin));
-			grid-template-columns: var(--measure) calc(var(--margin-gap) + var(--margin));
-			grid-template-rows: auto auto 1fr;
-			grid-template-areas:
-				'head head'
-				'title .'
-				'text .';
-		}
-	}
-
-	/* No margin: one column, and the citations follow each answer. */
-	@media (max-width: 959px) {
-		.spread {
-			grid-template-columns: minmax(0, 1fr);
-			grid-template-areas: 'head' 'title' 'text';
-			width: min(100% - 3rem, var(--measure));
-		}
-	}
-
-	@media (max-width: 719px) {
-		.spread {
-			--strip: calc(3.4rem + env(safe-area-inset-bottom));
-			grid-template-rows: auto auto 1fr;
-			grid-template-areas: 'head' 'title' 'text';
-			width: calc(100% - 2rem);
-			padding-bottom: var(--strip);
+	@media (max-width: 640px) {
+		.text {
+			padding: 1rem 0.85rem 0;
 		}
 		.composer-dock {
-			bottom: var(--strip);
-			padding-bottom: 0.75rem;
-		}
-		/* The phone strip sits under the composer, so less of the screen is free. */
-		.text {
-			--reserved: calc(15rem + var(--strip));
-		}
-	}
-
-	/* Phones: the conversation's actions become four even pills, two by two,
-	   so no label wraps onto a second line. */
-	@media (max-width: 640px) {
-		.chat-tools {
-			display: grid;
-			grid-template-columns: 1fr 1fr;
-			gap: 0.5rem;
-			margin-top: 2rem;
-		}
-		.chat-tools .action {
-			margin: 0;
-			padding: 0.6rem 0.5rem;
-			border: 1px solid var(--line-strong);
-			border-radius: var(--r-sm);
-			background: var(--raised);
-			font-size: var(--t-xs);
-			font-style: normal;
-			font-weight: 500;
-			line-height: 1.2;
-			text-align: center;
-			white-space: nowrap;
-			text-overflow: ellipsis;
-			transition:
-				background-color var(--dur) var(--ease),
-				border-color var(--dur) var(--ease),
-				color var(--dur) var(--ease);
-		}
-		.chat-tools .action:hover:not(:disabled) {
-			border-color: var(--edge);
-			background: var(--hover);
-			text-decoration: none;
-		}
-		.chat-tools .action:active:not(:disabled) {
-			background: var(--press);
-		}
-		.chat-tools .long {
-			display: none;
-		}
-		.chat-tools .short {
-			display: inline;
-		}
-		/* The fixed source strip and the phone's safe area both need room at
-		   the foot, so the composer never sits under the strip. */
-		.spread {
-			padding-bottom: calc(var(--strip) + 0.5rem);
+			padding-top: 0.9rem;
 		}
 	}
 </style>

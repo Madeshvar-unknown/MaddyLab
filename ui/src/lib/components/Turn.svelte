@@ -27,38 +27,45 @@
 	}: {
 		slug: string;
 		turn: Turn;
-		/** Position in the conversation, shown as its section number. */
 		number: number;
 		sources: Map<string, Source>;
 		active: Citation[] | null;
-		/** The answer is still streaming in. */
 		live?: boolean;
-		/** Asked just now: take a screen's height, so the question can sit at
-		 * the top while its answer arrives below it. */
 		fill?: boolean;
 		error?: string | null;
-		/** The reader stopped the answer. */
 		stopped?: boolean;
-		/** Passages the live answer is written from, once the server says. */
 		reading?: Reading | null;
-		/** Reasoning the live answer's model has written so far. */
 		thinking?: string;
-		/** When the live question was sent, in milliseconds since the epoch. */
 		since?: number;
 		onopen: (citations: Citation[], el: HTMLElement) => void;
 		onretry?: () => void;
-		/** Saves the answer as a note. Resolves to an error message, or null when it worked. */
 		onsave?: () => Promise<string | null>;
-		/** Opens the note this answer was saved to. */
 		onopennote?: () => void;
 	} = $props();
 
 	let saved = $state(false);
 	let saveError = $state<string | null>(null);
+	let copied = $state(false);
+
 	async function save() {
 		if (!onsave) return;
 		saveError = await onsave();
 		saved = saveError === null;
+	}
+
+	async function copyAnswer() {
+		const text = turn.pieces
+			.map((p) => ('text' in p ? p.text : ''))
+			.join('')
+			.trim();
+		if (!text) return;
+		try {
+			await navigator.clipboard.writeText(text);
+			copied = true;
+			setTimeout(() => (copied = false), 1800);
+		} catch {
+			// Clipboard unavailable in some restricted webviews.
+		}
 	}
 
 	const missing = $derived(turn.citations.filter((c) => !c.verified).length);
@@ -79,7 +86,6 @@
 	let thinkingBox = $state<HTMLElement>();
 	let followThinking = true;
 	const hasThinkingText = $derived(thinking.trim().length > 0);
-	// The newest reasoning stays in view unless the reader scrolled up to read.
 	$effect(() => {
 		if (!thinking) {
 			followThinking = true;
@@ -98,9 +104,6 @@
 	let article: HTMLElement;
 	let plates = $state<HTMLElement>();
 	let tail = $state<HTMLElement>();
-	// Pictures arrive with the finished answer and can land under the composer,
-	// below text the reader followed to its end. Bring the end up then; a reader
-	// who scrolled back up stays where they are.
 	$effect(() => {
 		if (fill && plates && tail && plates.getBoundingClientRect().top < innerHeight) {
 			tail.scrollIntoView({ block: 'nearest' });
@@ -109,13 +112,11 @@
 
 	let nextUnverified = 0;
 	function showUnverified() {
-		// The quote list is folded away by default; open it, then show a quote.
-		const sources = article.querySelector<HTMLDetailsElement>('details.sources');
-		if (sources) sources.open = true;
+		const details = article.querySelector<HTMLDetailsElement>('details.sources');
+		if (details) details.open = true;
 		const entries = article.querySelectorAll<HTMLElement>('.apparatus .entry.unverified');
 		if (!entries.length) return;
 		const entry = entries[nextUnverified++ % entries.length];
-		// The list grows over 180ms; scroll once it has its final height.
 		setTimeout(
 			() => {
 				entry.scrollIntoView({ block: 'center' });
@@ -127,112 +128,174 @@
 </script>
 
 <article class="turn" class:fill aria-busy={writing} bind:this={article}>
-	<h2 class="question"><span class="number">§ {number}</span> {turn.question}</h2>
-	<CitedText pieces={turn.pieces} citations={turn.citations} {sources} {active} {onopen} />
-	{#if turn.figures?.length}
-		<div class="plates" bind:this={plates}>
-			{#each turn.figures as figure (figure.file)}
-				{@const citation = turn.citations[figure.citation ?? 0]}
-				{#if citation?.source_id}
-					<button
-						class="plate"
-						aria-label="{figure.caption || 'Picture'}, from source {citation.letter}"
-						onclick={(e) => onopen([citation], e.currentTarget)}
-					>
-						<FigureImage {slug} sourceId={citation.source_id} {figure} />
-						<span class="caption"><span class="siglum">{citation.letter}</span> {figure.caption}</span>
-					</button>
-				{/if}
-			{/each}
-		</div>
-	{/if}
-	{#if error}
-		<p class="meta problem" role="alert">
-			{error}
-			{#if error.includes('Settings')}<a class="action" href="/settings">Open Settings</a>{/if}
-			{#if onretry}<button class="action" onclick={onretry}>Try again</button>{/if}
-		</p>
-	{:else if stopped}
-		<p class="meta">
-			Stopped.
-			{#if onretry}<button class="action" onclick={onretry}>Try again</button>{/if}
-		</p>
-	{:else if live}
-		<p class="meta live">
-			<span class="dot" aria-hidden="true"></span>
-			{#if turn.pieces.length}
-				Writing, {elapsed} s
-			{:else if thinking}
-				Thinking, {elapsed} s
-			{:else if reading}
-				Reading {reading.count === 1 ? '1 passage' : `${reading.count} passages`} from {list(reading.sources)}, {elapsed} s
-			{:else}
-				Finding passages, {elapsed} s
-			{/if}
-			{#if hasThinkingText}
-				<button
-					class="action"
-					aria-expanded={showThinking}
-					aria-controls="thinking-{number}"
-					onclick={() => (showThinking = !showThinking)}
-				>
-					{showThinking ? 'Hide thinking' : 'Show thinking'}
-				</button>
-			{/if}
-		</p>
-		{#if hasThinkingText && showThinking}
-			<!-- Scrolls, so it takes keyboard focus; no live region, since it changes with every word. -->
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div
-				class="thinking"
-				id="thinking-{number}"
-				tabindex="0"
-				role="region"
-				aria-label="The model's thinking"
-				bind:this={thinkingBox}
-				onscroll={scrolledThinking}
-				transition:slide={reduced.current ? { duration: 0 } : { duration: 220, easing: easeOut }}
-			>
-				{thinking}
+	<div class="user-row">
+		<h2 class="user-bubble">{turn.question}</h2>
+	</div>
+
+	<div class="assistant-body">
+		<CitedText pieces={turn.pieces} citations={turn.citations} {sources} {active} {onopen} />
+
+		{#if turn.figures?.length}
+			<div class="plates" bind:this={plates}>
+				{#each turn.figures as figure (figure.file)}
+					{@const citation = turn.citations[figure.citation ?? 0]}
+					{#if citation?.source_id}
+						<button
+							type="button"
+							class="plate"
+							aria-label="{figure.caption || 'Picture'}, from source {citation.letter}"
+							onclick={(e) => onopen([citation], e.currentTarget)}
+						>
+							<FigureImage {slug} sourceId={citation.source_id} {figure} />
+							<span class="caption">{figure.caption}</span>
+						</button>
+					{/if}
+				{/each}
 			</div>
 		{/if}
-	{:else}
-		<p class="meta tail" bind:this={tail}>
-			{turn.model}{#if turn.deep}, Deep search{/if}, {seconds(turn.timings.total_ms)} s.
-			{#if total === 0}
-				No citations.
-			{:else if missing === 0}
-				{total === 1 ? 'Its quote was' : `All ${total} quotes were`} found in the sources.
-			{:else}
-				<button class="action problem" onclick={showUnverified}>
-					{missing} of {total} quotes weren't found in the sources.
-				</button>
+
+		{#if error}
+			<p class="meta problem" role="alert">
+				{error}
+				{#if error.includes('Settings')}<a class="action" href="/settings">Open Settings</a>{/if}
+				{#if onretry}<button type="button" class="action" onclick={onretry}>Try again</button>{/if}
+			</p>
+		{:else if stopped}
+			<p class="meta">
+				Stopped.
+				{#if onretry}<button type="button" class="action" onclick={onretry}>Try again</button>{/if}
+			</p>
+		{:else if live}
+			<p class="meta live">
+				<span class="dot" aria-hidden="true"></span>
+				{#if turn.pieces.length}
+					Writing, {elapsed} s
+				{:else if thinking}
+					Thinking, {elapsed} s
+				{:else if reading}
+					Reading {reading.count === 1 ? '1 passage' : `${reading.count} passages`} from {list(reading.sources)}, {elapsed} s
+				{:else}
+					Finding passages, {elapsed} s
+				{/if}
+				{#if hasThinkingText}
+					<button
+						type="button"
+						class="action"
+						aria-expanded={showThinking}
+						aria-controls="thinking-{number}"
+						onclick={() => (showThinking = !showThinking)}
+					>
+						{showThinking ? 'Hide thinking' : 'Show thinking'}
+					</button>
+				{/if}
+			</p>
+			{#if hasThinkingText && showThinking}
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					class="thinking"
+					id="thinking-{number}"
+					tabindex="0"
+					role="region"
+					aria-label="The model's thinking"
+					bind:this={thinkingBox}
+					onscroll={scrolledThinking}
+					transition:slide={reduced.current ? { duration: 0 } : { duration: 220, easing: easeOut }}
+				>
+					{thinking}
+				</div>
 			{/if}
-			{#if onsave && saved && onopennote}
-				<button class="action" onclick={onopennote}>Saved; open the note</button>
-			{:else if onsave}
-				<button class="action" onclick={save}>Save to note</button>
-			{/if}
-		</p>
-		{#if saveError}<p class="meta problem" role="alert">{saveError}</p>{/if}
-	{/if}
+		{:else}
+			<div class="assistant-foot" bind:this={tail}>
+				<div class="icon-actions">
+					<button
+						type="button"
+						class="icon-action"
+						title={copied ? 'Copied' : 'Copy answer'}
+						aria-label={copied ? 'Copied answer' : 'Copy answer'}
+						onclick={copyAnswer}
+					>
+						{#if copied}
+							<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+						{:else}
+							<svg viewBox="0 0 16 16" aria-hidden="true">
+								<rect x="5" y="5" width="8" height="8" rx="1.5" />
+								<path d="M3.5 11H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6.5A1.5 1.5 0 0 1 11 3v.5" />
+							</svg>
+						{/if}
+					</button>
+					{#if onsave && saved && onopennote}
+						<button type="button" class="text-action" onclick={onopennote}>Open saved note</button>
+					{:else if onsave}
+						<button
+							type="button"
+							class="icon-action"
+							title="Save to note"
+							aria-label="Save to note"
+							onclick={save}
+						>
+							<svg viewBox="0 0 16 16" aria-hidden="true">
+								<path d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-3-5 3v-10a1 1 0 0 1 1-1z" />
+							</svg>
+						</button>
+					{/if}
+				</div>
+				<p class="meta-inline">
+					{turn.model}{#if turn.deep}, Deep search{/if} · {seconds(turn.timings.total_ms)} s
+					{#if total > 0 && missing > 0}
+						· <button type="button" class="action problem" onclick={showUnverified}>
+							{missing} unverified
+						</button>
+					{/if}
+				</p>
+			</div>
+			{#if saveError}<p class="meta problem" role="alert">{saveError}</p>{/if}
+		{/if}
+	</div>
 </article>
 
 <style>
 	.turn {
-		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 1.1rem;
 	}
-	/* Pictures from the cited passages, all one height and never cropped. */
+	.turn + :global(.turn) {
+		margin-top: 2rem;
+	}
+	.turn.fill {
+		min-height: calc(100dvh - var(--reserved, 12rem));
+	}
+	.user-row {
+		display: flex;
+		justify-content: flex-end;
+	}
+	.user-bubble {
+		margin: 0;
+		max-width: min(82%, 34rem);
+		padding: 0.7rem 1.05rem;
+		border-radius: 1.25rem;
+		background: var(--user-bubble);
+		color: var(--ink);
+		font-size: var(--t-m);
+		font-weight: 400;
+		line-height: 1.5;
+		overflow-wrap: anywhere;
+		scroll-margin-top: 4.5rem;
+	}
+	.assistant-body {
+		width: 100%;
+		min-width: 0;
+	}
 	.plates {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 1rem 1.25rem;
-		margin: 1.25rem 0 0;
+		gap: 0.85rem 1.1rem;
+		margin: 1rem 0 0;
 	}
 	.plate {
 		display: flex;
 		flex-direction: column;
-		gap: 0.4rem;
+		gap: 0.35rem;
 		width: min-content;
 		padding: 0;
 		border: 0;
@@ -242,9 +305,10 @@
 		cursor: pointer;
 	}
 	.plate :global(img) {
-		height: 8rem;
+		height: 7.5rem;
 		width: auto;
 		max-width: none;
+		border-radius: var(--r-sm);
 	}
 	.caption {
 		display: -webkit-box;
@@ -253,130 +317,97 @@
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		color: var(--ink-2);
-		font-size: var(--t-xs);
-		font-style: italic;
+		font-size: 0.8rem;
 		line-height: 1.35;
 	}
-	.plate:hover .caption {
+	.assistant-foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.45rem 0.85rem;
+		margin-top: 0.5rem;
+		scroll-margin-bottom: 7.5rem;
+	}
+	.icon-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+	.icon-action {
+		display: grid;
+		place-items: center;
+		width: 1.95rem;
+		height: 1.95rem;
+		border: 0;
+		border-radius: var(--r-sm);
+		background: transparent;
+		color: var(--ink-2);
+		cursor: pointer;
+		transition:
+			background-color var(--dur) var(--ease),
+			color var(--dur) var(--ease);
+	}
+	.icon-action:hover {
+		background: var(--hover);
 		color: var(--ink);
 	}
-	.caption .siglum {
-		margin-right: 0.15em;
-		color: var(--rubric);
-		font-weight: 600;
+	.icon-action svg {
+		width: 0.95rem;
+		height: 0.95rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
-	/* Phones: one row to swipe through. */
-	@media (max-width: 719px) {
-		.plates {
-			flex-wrap: nowrap;
-			overflow-x: auto;
-			padding-bottom: 0.25rem;
-		}
-		.plate :global(img) {
-			height: 6.5rem;
-		}
+	.text-action {
+		padding: 0.25rem 0.4rem;
+		border: 0;
+		border-radius: var(--r-sm);
+		background: transparent;
+		color: var(--ink);
+		font-size: 0.8rem;
+		font-weight: 500;
+		text-decoration: underline;
+		cursor: pointer;
 	}
-	.turn.fill {
-		min-height: calc(100dvh - var(--reserved, 11rem));
-	}
-	.turn + :global(.turn) {
-		margin-top: 3rem;
-		padding-top: 2.5rem;
-		border-top: 1px solid var(--line);
-	}
-	.question {
-		position: relative;
-		margin: 0 0 1rem;
-		font-size: var(--t-xl);
-		font-style: italic;
-		font-weight: 400;
-		font-variation-settings: 'opsz' 48;
-		line-height: 1.3;
-		text-wrap: balance;
-	}
-	/* Section numbers hang in the gutter, like verse numbers in a margin. */
-	.number {
-		position: absolute;
-		top: 0.45em;
-		right: calc(100% + 1rem);
-		color: var(--rubric);
-		font-size: var(--t-xs);
-		font-style: normal;
-		white-space: nowrap;
+	.meta,
+	.meta-inline {
+		margin: 0;
+		font-size: 0.8rem;
+		color: var(--ink-2);
 	}
 	.meta {
-		margin: 0.75rem 0 0;
-		font-size: var(--t-xs);
-		color: var(--ink-2);
+		margin-top: 0.65rem;
 	}
 	.problem {
 		color: var(--danger);
 	}
 	.action {
-		margin-left: 0.6rem;
+		margin-left: 0.4rem;
 		padding: 0;
 		border: 0;
 		background: none;
-		color: var(--rubric);
+		color: var(--ink);
 		font-size: inherit;
-		font-style: normal;
 		font-weight: 600;
-		text-decoration: none;
-		cursor: pointer;
-		transition: color var(--dur) var(--ease);
-	}
-	.action:hover:not(:disabled) {
-		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
 		text-decoration: underline;
-		text-underline-offset: 0.2em;
-	}
-	.action:disabled {
-		color: var(--ink-2);
-		font-weight: 400;
-		cursor: default;
-	}
-	@media (pointer: coarse) {
-		.action {
-			padding: 0.55rem 0;
-		}
-	}
-	.question {
-		scroll-margin-top: 4.5rem;
-	}
-	/* Clears the composer docked at the bottom of the screen. */
-	.tail {
-		scroll-margin-bottom: 7.5rem;
+		cursor: pointer;
 	}
 	.action.problem {
 		margin-left: 0;
-		font-style: italic;
-		font-weight: inherit;
-		text-decoration: underline;
-		text-underline-offset: 0.2em;
+		color: var(--danger);
 	}
 	.live {
 		display: flex;
 		gap: 0.5rem;
 		align-items: center;
 	}
-	.thinking {
-		max-height: 12rem;
-		margin: 0.5rem 0 0;
-		padding: 0.1rem 0 0.1rem 0.85rem;
-		overflow-y: auto;
-		border-left: 2px solid var(--line);
-		color: var(--ink-2);
-		font-size: var(--t-xs);
-		font-style: italic;
-		line-height: 1.55;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
 	.dot {
-		width: 5px;
-		height: 5px;
+		width: 6px;
+		height: 6px;
 		border-radius: 50%;
-		background: var(--rubric);
+		background: var(--ink);
 		animation: pulse 1.2s ease-in-out infinite;
 	}
 	@keyframes pulse {
@@ -384,14 +415,32 @@
 			opacity: 0.25;
 		}
 	}
-
+	.thinking {
+		max-height: 12rem;
+		margin: 0.5rem 0 0;
+		padding: 0.25rem 0 0.25rem 0.85rem;
+		overflow-y: auto;
+		border-left: 2px solid var(--line);
+		color: var(--ink-2);
+		font-size: 0.82rem;
+		line-height: 1.55;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	@media (max-width: 719px) {
-		.number {
-			position: static;
-			margin-right: 0.35em;
+		.plates {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			padding-bottom: 0.25rem;
 		}
-		.tail {
-			scroll-margin-bottom: calc(7rem + var(--strip, 0px));
+		.plate :global(img) {
+			height: 6rem;
+		}
+	}
+	@media (pointer: coarse) {
+		.icon-action {
+			width: 2.35rem;
+			height: 2.35rem;
 		}
 	}
 </style>

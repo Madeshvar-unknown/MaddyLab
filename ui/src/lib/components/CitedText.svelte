@@ -67,26 +67,29 @@
 <style>
 	.answer {
 		font-size: var(--t-m);
-		line-height: 1.6;
+		line-height: 1.65;
+		color: var(--ink);
 	}
 	.answer:empty {
 		display: none;
 	}
 	.sources {
-		margin: 1.25rem 0 0;
-		padding: 0.75rem 0 0;
+		margin: 0.9rem 0 0;
+		padding: 0.55rem 0 0;
 		border-top: 1px solid var(--line);
 	}
 	.sources summary {
+		display: inline-flex;
+		align-items: center;
 		width: fit-content;
-		color: var(--rubric);
-		font-size: var(--t-xs);
-		font-weight: 600;
+		color: var(--ink-2);
+		font-size: 0.82rem;
+		font-weight: 500;
 		cursor: pointer;
 		transition: color var(--dur) var(--ease);
 	}
 	.sources summary:hover {
-		color: color-mix(in srgb, var(--rubric) 80%, var(--ink));
+		color: var(--ink);
 	}
 	/* Fold and unfold the quotes instead of snapping. Browsers without
 	   ::details-content keep today's instant open. */
