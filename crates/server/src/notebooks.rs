@@ -263,7 +263,9 @@ pub(crate) fn notebook_view_fast(
         None
     };
     #[cfg(feature = "local-models")]
-    let embedding = {
+    let embedding = if maddylab_core::embed::disabled() {
+        None
+    } else {
         let unembedded = index.vector_count()? < index.chunk_count()?;
         unembedded.then(|| {
             state
@@ -380,13 +382,13 @@ async fn run_indexing(state: AppState, slug: String, key: String) -> ApiResult<(
             move || {
                 let dir = notebook_dir(&state.library, &slug)?;
                 let nb = Notebook::open(&dir)?;
-                Ok(index::extract_source(&nb, &source))
+                Ok(index::extract_source_timed(&nb, &source))
             }
         })
         .await?;
 
         match outcome {
-            Ok((doc, chunks)) => {
+            Ok((doc, chunks, timings)) => {
                 blocking({
                     let (state, slug) = (state.clone(), slug.clone());
                     move || {
@@ -395,7 +397,13 @@ async fn run_indexing(state: AppState, slug: String, key: String) -> ApiResult<(
                         let nb = Notebook::open(&notebook_dir(&state.library, &slug)?)?;
                         let mut index = Index::open(&nb.index_path())?;
                         if !index.source_ids()?.contains(&src_id) {
-                            index.insert(&src_id, &doc, &chunks)?;
+                            index.insert_timed(
+                                &src_id,
+                                &doc,
+                                &chunks,
+                                timings.parse_ms,
+                                timings.chunk_ms,
+                            )?;
                         }
                         Ok(())
                     }
@@ -488,7 +496,9 @@ pub(crate) fn notebook_view(state: &AppState, slug: String) -> ApiResult<Noteboo
         });
     }
     #[cfg(feature = "local-models")]
-    let embedding = {
+    let embedding = if maddylab_core::embed::disabled() {
+        None
+    } else {
         let unembedded = index.vector_count()? < index.chunk_count()?;
         unembedded.then(|| {
             state

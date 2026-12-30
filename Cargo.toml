@@ -9,3 +9,8 @@ exclude = ["crates/speech"]
 edition = "2024"
 license = "MIT"
 rust-version = "1.95"
+
+[profile.release]
+# Cross-crate inlining (chunking, SQLite glue, UTF-8 scanning, dot product)
+# without the long CI link time of fat LTO.
+lto = "thin"

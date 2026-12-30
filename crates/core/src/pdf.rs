@@ -202,7 +202,7 @@ pub fn extract(path: &Path) -> Result<Doc> {
     let document = pdfium.load_pdf_from_file(path, None).map_err(load_error)?;
     let mut page_texts = Vec::new();
     for page in document.pages().iter() {
-        let page_text = page
+        let raw = page
             .text()
             .map_err(|e| {
                 Error::Pdf(format!(
@@ -210,9 +210,12 @@ pub fn extract(path: &Path) -> Result<Doc> {
                     page_texts.len() + 1
                 ))
             })?
-            .all()
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
+            .all();
+        let page_text = if raw.contains('\r') {
+            raw.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            raw
+        };
         page_texts.push(page_text);
     }
     if page_texts.iter().all(|t| t.trim().is_empty()) {
@@ -458,12 +461,23 @@ fn font_size_sections(
         return Vec::new();
     };
     let body = body_key as f32 / 2.0;
-    candidates.retain(|c| {
-        let title = c.title.split_whitespace().collect::<Vec<_>>().join(" ");
-        c.size >= body * HEADING_SCALE
-            && (3..=100).contains(&title.chars().count())
-            && title.chars().filter(|ch| ch.is_alphabetic()).count() >= 3
-    });
+    let candidates: Vec<Candidate> = candidates
+        .into_iter()
+        .filter_map(|mut c| {
+            if c.size < body * HEADING_SCALE {
+                return None;
+            }
+            let title = squash_spaces(&c.title);
+            let valid = (3..=100).contains(&title.chars().count())
+                && title.chars().filter(|ch| ch.is_alphabetic()).count() >= 3;
+            if valid {
+                c.title = title;
+                Some(c)
+            } else {
+                None
+            }
+        })
+        .collect();
 
     let mut levels: Vec<i32> = candidates.iter().map(|c| size_key(c.size)).collect();
     levels.sort_unstable_by(|a, b| b.cmp(a));
@@ -477,7 +491,7 @@ fn font_size_sections(
         let Some(depth) = levels.iter().position(|&k| k == size_key(c.size)) else {
             continue;
         };
-        let title = c.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = c.title;
         let page_text = &page_texts[c.page];
         let from = if cursor.0 == c.page { cursor.1 } else { 0 };
         let Some(at) =

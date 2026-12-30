@@ -5,9 +5,9 @@ use text_splitter::{ChunkConfig, MarkdownSplitter, TextSplitter};
 
 use crate::doc::Doc;
 
-/// Characters per chunk. Small enough for precise citations, large enough to
-/// hold a full claim.
-const CHUNK_CHARS: std::ops::Range<usize> = 400..1000;
+/// Characters per chunk. Larger chunks hold full study points and cut total
+/// chunk, FTS5, and embedding counts on long documents.
+const CHUNK_CHARS: std::ops::Range<usize> = 800..1200;
 /// Longest text handed to the splitter at once. Without paragraph or sentence
 /// breaks the splitter rescans the rest of its input for every chunk, so one
 /// huge unbroken section would take quadratic time.
@@ -26,8 +26,8 @@ pub struct Chunk {
 }
 
 pub fn split(doc: &Doc, markdown: bool) -> Vec<Chunk> {
-    let md = MarkdownSplitter::new(ChunkConfig::new(CHUNK_CHARS));
-    let plain = TextSplitter::new(ChunkConfig::new(CHUNK_CHARS));
+    let md = markdown.then(|| MarkdownSplitter::new(ChunkConfig::new(CHUNK_CHARS)));
+    let plain = (!markdown).then(|| TextSplitter::new(ChunkConfig::new(CHUNK_CHARS)));
 
     let mut spans: Vec<(usize, String)> = vec![(0, String::new())];
     let mut stack: Vec<(u8, &str)> = Vec::new();
@@ -52,10 +52,14 @@ pub fn split(doc: &Doc, markdown: bool) -> Vec<Chunk> {
         }
         let mut pieces: Vec<(usize, &str)> = Vec::new();
         for (window_start, window) in windows(&doc.text[*start..end]) {
-            let found: Vec<(usize, &str)> = if markdown {
+            let found: Vec<(usize, &str)> = if let Some(md) = &md {
                 md.chunk_indices(window).collect()
             } else {
-                plain.chunk_indices(window).collect()
+                plain
+                    .as_ref()
+                    .expect("plain splitter created when markdown is false")
+                    .chunk_indices(window)
+                    .collect()
             };
             pieces.extend(
                 found

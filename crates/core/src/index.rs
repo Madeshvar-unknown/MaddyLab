@@ -3,8 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::chunk::{self, Chunk};
 use crate::doc::{Doc, Figure, Section};
@@ -17,7 +18,7 @@ pub use search::query_terms;
 
 /// Bumped when what extraction or indexing stores changes; an index from
 /// another version is dropped and rebuilt from the notebook.
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 const DROP: &str = "
 DROP TABLE IF EXISTS chunks_fts;
 DROP TABLE IF EXISTS vectors;
@@ -26,12 +27,16 @@ DROP TABLE IF EXISTS figures;
 DROP TABLE IF EXISTS sections;
 DROP TABLE IF EXISTS sources;
 ";
-const SCHEMA: &str = "
-PRAGMA journal_mode = WAL;
+#[cfg(target_os = "android")]
+const MMAP_PRAGMA: &str = "PRAGMA mmap_size = 268435456;";
+#[cfg(not(target_os = "android"))]
+const MMAP_PRAGMA: &str = "PRAGMA mmap_size = 1073741824;";
+const CONN_PRAGMAS: &str = "
 PRAGMA synchronous = NORMAL;
--- Search by meaning reads every vector on each question; mapped reads skip a
--- copy per page and make that scan several times faster.
-PRAGMA mmap_size = 1073741824;
+PRAGMA temp_store = MEMORY;
+PRAGMA cache_size = -16000;
+";
+const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sources (
     id TEXT PRIMARY KEY,
     pages INTEGER
@@ -106,6 +111,12 @@ pub struct ChunkRow {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExtractTimings {
+    pub parse_ms: u128,
+    pub chunk_ms: u128,
+}
+
 #[derive(Debug, Default)]
 pub struct SyncReport {
     /// (source id, chunk count)
@@ -128,11 +139,20 @@ impl Index {
             std::fs::create_dir_all(dir)?;
         }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version != VERSION {
             conn.execute_batch(DROP)?;
+            conn.execute_batch("PRAGMA journal_mode = WAL;")?;
             conn.pragma_update(None, "user_version", VERSION)?;
+        } else {
+            let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+            if !mode.eq_ignore_ascii_case("wal") {
+                conn.execute_batch("PRAGMA journal_mode = WAL;")?;
+            }
         }
+        conn.execute_batch(CONN_PRAGMAS)?;
+        conn.execute_batch(MMAP_PRAGMA)?;
         conn.execute_batch(SCHEMA)?;
         let chunk_total = conn.query_row("SELECT count(*) FROM chunks", [], |r| r.get(0))?;
         Ok(Index { conn, chunk_total })
@@ -164,9 +184,15 @@ impl Index {
             report.removed += 1;
         }
         for source in nb.sources.iter().filter(|s| !indexed.contains(&s.id)) {
-            match extract_source(nb, source) {
-                Ok((doc, chunks)) => {
-                    self.insert(&source.id, &doc, &chunks)?;
+            match extract_source_timed(nb, source) {
+                Ok((doc, chunks, timings)) => {
+                    self.insert_timed(
+                        &source.id,
+                        &doc,
+                        &chunks,
+                        timings.parse_ms,
+                        timings.chunk_ms,
+                    )?;
                     report.added.push((source.id.clone(), chunks.len()));
                 }
                 Err(e) => {
@@ -181,7 +207,23 @@ impl Index {
     }
 
     pub fn insert(&mut self, source_id: &str, doc: &Doc, chunks: &[Chunk]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        self.insert_timed(source_id, doc, chunks, 0, 0)
+    }
+
+    /// Inserts a source's sections, figures, chunks, and FTS5 entries inside a
+    /// single SQLite transaction, logging per-stage timings.
+    pub fn insert_timed(
+        &mut self,
+        source_id: &str,
+        doc: &Doc,
+        chunks: &[Chunk],
+        parse_ms: u128,
+        chunk_ms: u128,
+    ) -> Result<()> {
+        let write_started = Instant::now();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO sources (id, pages) VALUES (?1, ?2)",
             params![
@@ -228,7 +270,12 @@ impl Index {
             }
         }
         tx.commit()?;
+        let db_write_ms = write_started.elapsed().as_millis();
         self.chunk_total += chunks.len() as u64;
+        eprintln!(
+            "[maddylab::index] source={source_id} parse_ms={parse_ms} chunk_ms={chunk_ms} embed_ms=0 db_write_ms={db_write_ms} chunk_count={}",
+            chunks.len()
+        );
         Ok(())
     }
 
@@ -389,8 +436,19 @@ pub fn extract_source(
     nb: &Notebook,
     source: &crate::notebook::Source,
 ) -> Result<(Doc, Vec<Chunk>)> {
+    let (doc, chunks, _) = extract_source_timed(nb, source)?;
+    Ok((doc, chunks))
+}
+
+/// Like [`extract_source`], returning per-stage `parse_ms` and `chunk_ms` timings.
+pub fn extract_source_timed(
+    nb: &Notebook,
+    source: &crate::notebook::Source,
+) -> Result<(Doc, Vec<Chunk>, ExtractTimings)> {
     guarded(|| {
+        let parse_started = Instant::now();
         let doc = nb.extract(source)?;
+        let parse_ms = parse_started.elapsed().as_millis();
         let markdown = matches!(
             source.kind,
             SourceKind::Markdown
@@ -400,8 +458,10 @@ pub fn extract_source(
                 | SourceKind::Youtube
                 | SourceKind::Audio
         );
+        let chunk_started = Instant::now();
         let chunks = chunk::split(&doc, markdown);
-        Ok((doc, chunks))
+        let chunk_ms = chunk_started.elapsed().as_millis();
+        Ok((doc, chunks, ExtractTimings { parse_ms, chunk_ms }))
     })
 }
 

@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use super::{ChunkRow, Hit, Index, PRUNE_FROM_CHUNKS, row_to_chunk};
 use crate::{Error, Result};
@@ -135,19 +135,26 @@ impl Index {
         Ok(rows)
     }
 
-    /// Saves each row's vector, skipping rows whose source was removed
-    /// while they were being embedded.
+    /// Saves each row's vector in one SQLite transaction, skipping rows whose
+    /// source was removed while they were being embedded.
     pub fn store_vectors(&mut self, rows: &[ChunkRow], vectors: &[Vec<f32>]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
             let mut insert = tx.prepare(
                 "INSERT OR REPLACE INTO vectors (source_id, ord, vector)
                  SELECT ?1, ?2, ?3 WHERE EXISTS
                    (SELECT 1 FROM chunks WHERE source_id = ?1 AND ord = ?2)",
             )?;
+            let mut bytes = Vec::new();
             for (row, vector) in rows.iter().zip(vectors) {
-                let bytes: Vec<u8> = vector.iter().flat_map(|x| x.to_le_bytes()).collect();
-                insert.execute(params![row.source_id, row.ord, bytes])?;
+                bytes.clear();
+                bytes.reserve(vector.len() * 4);
+                for x in vector {
+                    bytes.extend_from_slice(&x.to_le_bytes());
+                }
+                insert.execute(params![row.source_id, row.ord, bytes.as_slice()])?;
             }
         }
         tx.commit()?;

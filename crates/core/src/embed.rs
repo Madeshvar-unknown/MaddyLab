@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use fastembed::{
     InitOptionsUserDefined, OutputKey, Pooling, TextEmbedding, TokenizerFiles,
@@ -50,9 +51,17 @@ const FILES: [(&str, &str); 6] = [
         "3ca953eea6c3c9fcda9cf3df22949ff18b216f7c74bd6459230f3f1013953f3a",
     ),
 ];
-/// Chunks embedded per call. Small, so a question waiting for the model
-/// isn't held up long by a fill in progress.
-pub const BATCH: usize = 8;
+/// Chunks embedded per call. Large enough to amortize SQLite transactions and
+/// model dispatch on long documents while staying responsive to questions.
+pub const BATCH: usize = 32;
+
+/// Allows disabling local embedding at runtime (e.g. on low-power devices) so
+/// retrieval stays on FTS5 keyword search without loading the ONNX model.
+pub fn disabled() -> bool {
+    crate::env_var(&["MADDYLAB_DISABLE_EMBED"])
+        .and_then(|v| v.into_string().ok())
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
 
 static SHARED: Mutex<Option<Arc<Embedder>>> = Mutex::new(None);
 
@@ -141,14 +150,27 @@ impl Embedder {
 /// Embeds every chunk of the index that has no vector yet, reporting
 /// (embedded, total) after each batch.
 pub fn fill(index: &mut Index, embedder: &Embedder, progress: impl Fn(u64, u64)) -> Result<()> {
+    if disabled() {
+        return Ok(());
+    }
     loop {
         let rows = index.unembedded(BATCH)?;
         if rows.is_empty() {
             return Ok(());
         }
+        let batch = rows.len();
+        let embed_started = Instant::now();
         let vectors = embedder.documents(&rows)?;
+        let embed_ms = embed_started.elapsed().as_millis();
+        let write_started = Instant::now();
         index.store_vectors(&rows, &vectors)?;
-        progress(index.vector_count()?, index.chunk_count()?);
+        let db_write_ms = write_started.elapsed().as_millis();
+        let done = index.vector_count()?;
+        let total = index.chunk_count()?;
+        eprintln!(
+            "[maddylab::embed] batch={batch} embed_ms={embed_ms} db_write_ms={db_write_ms} done={done} total={total}"
+        );
+        progress(done, total);
     }
 }
 

@@ -199,16 +199,23 @@ pub fn rank(index: &Index, nb: &Notebook, question: &str) -> Result<(Vec<Hit>, b
     };
     #[cfg(feature = "local-models")]
     let dense = {
-        // Loading the model takes a second or two; skip it while nothing is embedded.
-        let embedder = if index.vector_count()? > 0 {
+        // Loading the model takes a second or two; skip it while nothing is embedded
+        // or when local embedding is disabled on low-power devices.
+        let embedder = if !crate::embed::disabled() && index.vector_count()? > 0 {
             Embedder::shared()
         } else {
             None
         };
         match embedder.as_deref() {
-            Some(embedder) => {
-                index.dense_search(&embedder.query(question)?, CANDIDATES, filter.as_deref())?
-            }
+            Some(embedder) => match embedder.query(question) {
+                Ok(vector) => index.dense_search(&vector, CANDIDATES, filter.as_deref())?,
+                Err(e) => {
+                    eprintln!(
+                        "[maddylab::retrieve] dense search failed, falling back to FTS5: {e}"
+                    );
+                    Vec::new()
+                }
+            },
             None => Vec::new(),
         }
     };

@@ -3,6 +3,7 @@
 //! meanwhile are answered from keyword search and the chunks done so far.
 
 use std::sync::PoisonError;
+use std::time::Instant;
 
 use maddylab_core::embed::{self, Embedder};
 use maddylab_core::index::Index;
@@ -12,7 +13,7 @@ use crate::notebooks::NotebookView;
 use crate::{ApiResult, AppState, blocking, open_notebook};
 
 pub(crate) fn start_embedding(state: &AppState, view: &NotebookView) {
-    if view.embedding.is_some() {
+    if view.embedding.is_some() && !embed::disabled() {
         tokio::spawn(embed_notebook(state.clone(), view.slug.clone()));
     }
 }
@@ -72,11 +73,20 @@ async fn fill(state: &AppState, slug: &str, key: &str) -> ApiResult<()> {
         let embedder = embedder.clone();
         let (state, slug) = (state.clone(), slug.to_string());
         blocking(move || {
+            let batch = rows.len();
+            let embed_started = Instant::now();
             let vectors = embedder.documents(&rows)?;
+            let embed_ms = embed_started.elapsed().as_millis();
             let lock = state.lock_for(&slug);
             let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
             let mut index = Index::open(&open_notebook(&state, &slug)?.index_path())?;
+            let write_started = Instant::now();
             index.store_vectors(&rows, &vectors)?;
+            let db_write_ms = write_started.elapsed().as_millis();
+            eprintln!(
+                "[maddylab::embed] slug={slug} batch={batch} embed_ms={embed_ms} db_write_ms={db_write_ms} done={} total={total}",
+                done + batch as u64
+            );
             Ok(())
         })
         .await?;
